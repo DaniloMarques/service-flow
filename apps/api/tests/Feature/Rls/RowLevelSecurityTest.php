@@ -1,0 +1,197 @@
+<?php
+
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Audit\Models\AuditLogClientData;
+use App\Modules\Identity\Models\CompanyUser;
+use App\Modules\Identity\Models\Role;
+use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\Exceptions\NoTenantContext;
+use App\Modules\Tenancy\TenantContext;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Support\Sql;
+use Tests\Support\Tenants;
+
+// ISO-33 to ISO-36 and ISO-40 (multi-tenancy.md 12.4), always as sf_app and inside a per-test transaction.
+
+uses(DatabaseTransactions::class);
+
+beforeEach(function (): void {
+    $this->a = Tenants::create('Empresa A');
+    $this->b = Tenants::create('Empresa B');
+    $this->a->addMember('technician');
+    $this->b->addMember('technician');
+
+    foreach ([$this->a, $this->b] as $tenant) {
+        $tenant->run(function () use ($tenant): void {
+            $log = AuditLog::factory()->create();
+            AuditLogClientData::query()->create(['audit_log_id' => $log->getKey(), 'ip' => '203.0.113.1', 'user_agent' => 'phpunit']);
+            $tenant->company->setAttribute('log_id', $log->getKey());
+        });
+    }
+});
+
+/** Tables with company_id plus companies (the root, filtered by id). */
+function tenantTables(): array
+{
+    $tables = collect(DB::select("select c.relname from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attname = 'company_id' and not a.attisdropped where c.relkind = 'r' and c.relnamespace = 'public'::regnamespace and c.relname not like 'tests\\_%' order by 1"))->pluck('relname')->all();
+
+    return [...$tables, 'companies'];
+}
+
+/** One valid row per tenant table, for the given company (so that only RLS can refuse it). */
+function validRow(string $table, string $companyId, string $roleId, string $logId): array
+{
+    return match ($table) {
+        'companies' => ['id' => (string) Str::uuid7(), 'name' => 'Intrusa'],
+        'roles' => ['company_id' => $companyId, 'key' => 'extra_role', 'name' => 'Extra'],
+        'company_user' => ['company_id' => $companyId, 'user_id' => User::factory()->create()->getKey(), 'role_key' => 'technician'],
+        'role_permissions' => ['company_id' => $companyId, 'role_id' => $roleId, 'permission_code' => 'billing.manage', 'scope' => 'all'],
+        'company_counters' => ['company_id' => $companyId, 'name' => 'quote', 'last_value' => 0],
+        'audit_logs' => ['company_id' => $companyId, 'entity_type' => 'company', 'entity_id' => (string) Str::uuid7(), 'event_type' => 'company.x', 'actor_type' => 'system', 'occurred_at' => now()],
+        'audit_log_client_data' => ['company_id' => $companyId, 'audit_log_id' => $logId],
+    };
+}
+
+test('the table list covers every tenant table', function (): void {
+    expect(tenantTables())->toEqualCanonicalizing(['roles', 'company_user', 'role_permissions', 'company_counters', 'audit_logs', 'audit_log_client_data', 'companies']);
+});
+
+test('ISO-33: without a tenant context every tenant table returns zero rows and refuses INSERT', function (): void {
+    $app = app(TenantContext::class);
+    $roleId = $this->a->run(fn () => Role::query()->where('key', 'technician')->value('id'));
+    $logId = $this->a->run(fn () => AuditLog::query()->value('id'));
+
+    // The rows exist: with the context set each table shows data.
+    foreach (tenantTables() as $table) {
+        $count = $app->run($this->a->id(), fn () => DB::table($table)->count());
+        expect($count)->toBeGreaterThan(0, "$table has rows for A");
+    }
+
+    // No context: zero rows, never all rows.
+    expect($app->idOrNull())->toBeNull()->and(Sql::session()['company'])->toBe('');
+    foreach (tenantTables() as $table) {
+        expect(DB::table($table)->count())->toBe(0, "$table without context");
+    }
+
+    // No context: INSERT is refused by the policy (row level security violation).
+    foreach (tenantTables() as $table) {
+        $row = validRow($table, $this->a->id(), $roleId, $logId);
+        expect(Sql::state(fn () => DB::table($table)->insert($row)))->toBe('42501', "INSERT into $table without context");
+    }
+
+    // The same rows are accepted with the right context, which proves the refusal above was the policy.
+    $freshLogId = $this->a->run(fn () => AuditLog::factory()->create()->getKey());
+    foreach (tenantTables() as $table) {
+        $row = validRow($table, $this->a->id(), $roleId, $freshLogId);
+        // A new company is only accepted under its own id (the signup sets the context first).
+        $app->run($table === 'companies' ? $row['id'] : $this->a->id(), fn () => expect(Sql::state(fn () => DB::table($table)->insert($row)))->toBeNull("INSERT into $table with context"));
+    }
+});
+
+test('ISO-34: with context A, counts, UPDATE and DELETE without WHERE only touch A', function (): void {
+    $app = app(TenantContext::class);
+
+    $app->run($this->a->id(), function (): void {
+        expect(DB::table('roles')->count())->toBe(5)
+            ->and(DB::table('company_user')->count())->toBe(2)
+            ->and(DB::update("update roles set name = 'Changed'"))->toBe(5)
+            ->and(DB::delete('delete from role_permissions'))->toBeGreaterThan(0)
+            ->and(DB::table('role_permissions')->count())->toBe(0);
+    });
+
+    // B is intact.
+    $app->run($this->b->id(), function (): void {
+        expect(DB::table('roles')->where('name', 'Changed')->count())->toBe(0)
+            ->and(DB::table('roles')->count())->toBe(5)
+            ->and(DB::table('role_permissions')->count())->toBeGreaterThan(0);
+    });
+});
+
+test('ISO-35: with context A, writing a row of B (INSERT or moving a row by UPDATE) violates the policy', function (): void {
+    $app = app(TenantContext::class);
+    $roleId = $this->a->run(fn () => Role::query()->where('key', 'technician')->value('id'));
+    $logId = $this->a->run(fn () => AuditLog::query()->value('id'));
+
+    $app->run($this->a->id(), function () use ($roleId, $logId): void {
+        foreach (['roles', 'company_user', 'role_permissions', 'company_counters', 'audit_logs', 'audit_log_client_data'] as $table) {
+            $row = validRow($table, $this->b->id(), $roleId, $logId);
+            expect(Sql::state(fn () => DB::table($table)->insert($row)))->toBe('42501', "INSERT of a B row into $table");
+        }
+
+        expect(Sql::state(fn () => DB::table('companies')->insert(['id' => $this->b->id(), 'name' => 'Duplicata'])))->toBe('42501')
+            ->and(Sql::state(fn () => DB::update('update roles set company_id = ?', [$this->b->id()])))->toBe('42501')
+            ->and(Sql::state(fn () => DB::update('update companies set id = ?', [(string) Str::uuid7()])))->toBe('42501');
+    });
+});
+
+test('ISO-36: with global scopes off, a row of B is still invisible (RLS), and without context the scope fails closed', function (): void {
+    $app = app(TenantContext::class);
+    $roleOfB = $this->b->run(fn () => Role::query()->where('key', 'owner')->value('id'));
+
+    $app->run($this->a->id(), function () use ($roleOfB): void {
+        expect(Role::query()->count())->toBe(5)
+            ->and(Role::withoutGlobalScopes()->count())->toBe(5)
+            ->and(Role::withoutGlobalScopes()->find($roleOfB))->toBeNull()
+            ->and(Role::withoutGlobalScopes()->where('company_id', $this->b->id())->count())->toBe(0)
+            ->and(CompanyUser::withoutGlobalScopes()->count())->toBe(2);
+    });
+
+    // No context: the Eloquent scope throws, and with the scope off the database returns nothing.
+    expect(fn () => Role::query()->count())->toThrow(NoTenantContext::class)
+        ->and(Role::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('the scope refuses to create a row for another company than the context', function (): void {
+    app(TenantContext::class)->run($this->a->id(), function (): void {
+        $role = new Role(['key' => 'forged_role', 'name' => 'Forged']);
+        $role->company_id = $this->b->id();
+
+        expect(fn () => $role->save())->toThrow(LogicException::class);
+
+        $created = Role::query()->create(['key' => 'real_role', 'name' => 'Real', 'company_id' => $this->b->id()]);
+        expect($created->company_id)->toBe($this->a->id());
+    });
+});
+
+test('ISO-40: company_user with only app.user_id shows just the links of that account, never other accounts', function (): void {
+    $app = app(TenantContext::class);
+    $technician = $this->a->members['technician'];
+
+    // The same account also joins company B (N:N).
+    $this->b->run(fn () => CompanyUser::query()->create(['user_id' => $technician->getKey(), 'role_key' => 'dispatcher']));
+
+    $app->setUser($technician->getKey());
+
+    $links = CompanyUser::ofAccount($technician->getKey())->get();
+    expect($links)->toHaveCount(2)
+        ->and($links->pluck('company_id')->all())->toEqualCanonicalizing([$this->a->id(), $this->b->id()])
+        ->and(DB::table('company_user')->count())->toBe(2)
+        ->and(DB::table('company_user')->where('user_id', $this->a->owner->getKey())->count())->toBe(0)
+        // Only the account is known: no company data at all and no INSERT.
+        ->and(DB::table('roles')->count())->toBe(0)
+        ->and(DB::table('companies')->count())->toBe(0)
+        ->and(Sql::state(fn () => DB::table('company_user')->insert(['company_id' => $this->a->id(), 'user_id' => User::factory()->create()->getKey(), 'role_key' => 'technician'])))->toBe('42501');
+
+    $app->clear();
+    expect(DB::table('company_user')->count())->toBe(0);
+});
+
+test('with company and user context, company_user shows the company links plus the own links elsewhere', function (): void {
+    $technician = $this->a->members['technician'];
+    $this->b->run(fn () => CompanyUser::query()->create(['user_id' => $technician->getKey(), 'role_key' => 'dispatcher']));
+
+    app(TenantContext::class)->run($this->a->id(), function (): void {
+        $seen = DB::table('company_user')->pluck('company_id', 'user_id');
+        // Own link in B comes from the "user_id = app.user_id" branch; the owner of B is not visible.
+        expect(DB::table('company_user')->count())->toBe(3)
+            ->and($seen->has($this->b->owner->getKey()))->toBeFalse();
+    }, $technician->getKey(), 'technician');
+});
+
+test('Eloquent models of other tenants are 404-like: find returns null for an id of B', function (): void {
+    $roleOfB = $this->b->run(fn () => Role::query()->where('key', 'owner')->value('id'));
+
+    app(TenantContext::class)->run($this->a->id(), fn () => expect(Role::query()->find($roleOfB))->toBeNull());
+});

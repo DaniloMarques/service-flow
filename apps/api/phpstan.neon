@@ -1,0 +1,15 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    paths:
+        - app
+        - bootstrap
+        - config
+        - routes
+    level: 6
+    tmpDir: storage/framework/phpstan
+    ignoreErrors:
+        # Used by the invitation job of MVP; proven today by tests/Support/Jobs/InviteMailStub
+        - identifier: trait.unused
+          path: app/Support/Queue/RedactsJobFailures.php

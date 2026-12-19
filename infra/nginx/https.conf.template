@@ -1,0 +1,12 @@
+# HTTPS server of the local stack. Copied to https/https.conf by `make certs`.
+# The certificate is self signed (CN and SAN: localhost, 127.0.0.1), for development only.
+server {
+    listen 443 ssl default_server;
+    server_name _;
+
+    ssl_certificate     /etc/nginx/certs/localhost.crt;
+    ssl_certificate_key /etc/nginx/certs/localhost.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    include /etc/nginx/snippets/app.conf;
+}

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="ServiceFlow">
+  <title>ServiceFlow</title>
+  <rect width="16" height="16" rx="3" fill="#7A2E62"/>
+  <path fill="#FFFFFF" d="M2 2H11V5H5V8H2ZM14 14H5V11H11V8H14Z"/>
+</svg>

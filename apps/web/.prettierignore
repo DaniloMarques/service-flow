@@ -1,0 +1,7 @@
+.next
+node_modules
+package-lock.json
+next-env.d.ts
+components.json
+shared/api-client/schema.d.ts
+app/tokens.css

@@ -1,0 +1,38 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!apps/api/.env.testing
+
+# Dependencies and build output
+vendor/
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Laravel runtime
+/apps/api/storage/*.key
+/apps/api/storage/logs/*
+/apps/api/bootstrap/cache/*.php
+/apps/api/.phpunit.cache
+/apps/api/.phpunit.result.cache
+/apps/api/.phpstan.cache
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local HTTPS (make certs): self signed certificate and the generated server block
+/infra/nginx/certs/*
+!/infra/nginx/certs/.gitkeep
+/infra/nginx/https/*
+!/infra/nginx/https/.gitkeep
+
+# Larastan result cache
+/apps/api/storage/framework/phpstan/

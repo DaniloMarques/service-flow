@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         cacheDirectory=".phpunit.cache"
+>
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+        <testsuite name="Arch">
+            <directory>tests/Arch</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <server name="APP_ENV" value="testing" force="true"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_CONNECTION" value="null"/>
+        <!-- Tests use their own database and their own Valkey logical databases (10 to 14) -->
+        <env name="DB_CONNECTION" value="pgsql" force="true"/>
+        <server name="DB_CONNECTION" value="pgsql" force="true"/>
+        <env name="DB_DATABASE" value="serviceflow_test" force="true"/>
+        <server name="DB_DATABASE" value="serviceflow_test" force="true"/>
+        <env name="DB_URL" value=""/>
+        <env name="DB_USERNAME" value="sf_app" force="true"/>
+        <server name="DB_USERNAME" value="sf_app" force="true"/>
+        <!-- Tests use the real storage engine (compose service "storage") with their own bucket, never the development one -->
+        <env name="AWS_BUCKET" value="serviceflow-test" force="true"/>
+        <server name="AWS_BUCKET" value="serviceflow-test" force="true"/>
+        <env name="FILES_POC_ROUTES" value="false" force="true"/>
+        <server name="FILES_POC_ROUTES" value="false" force="true"/>
+        <env name="RBAC_PHASE" value="F4" force="true"/>
+        <server name="RBAC_PHASE" value="F4" force="true"/>
+        <env name="REDIS_PREFIX" value="serviceflow_test_" force="true"/>
+        <server name="REDIS_PREFIX" value="serviceflow_test_" force="true"/>
+        <env name="REDIS_DB" value="10" force="true"/>
+        <server name="REDIS_DB" value="10" force="true"/>
+        <env name="REDIS_CACHE_DB" value="11" force="true"/>
+        <server name="REDIS_CACHE_DB" value="11" force="true"/>
+        <env name="REDIS_SESSION_DB" value="12" force="true"/>
+        <server name="REDIS_SESSION_DB" value="12" force="true"/>
+        <env name="REDIS_QUEUE_DB" value="13" force="true"/>
+        <server name="REDIS_QUEUE_DB" value="13" force="true"/>
+        <env name="REDIS_LIMITER_DB" value="14" force="true"/>
+        <server name="REDIS_LIMITER_DB" value="14" force="true"/>
+        <env name="CACHE_STORE" value="redis" force="true"/>
+        <server name="CACHE_STORE" value="redis" force="true"/>
+        <env name="CACHE_PREFIX" value="serviceflow_test_cache_" force="true"/>
+        <server name="CACHE_PREFIX" value="serviceflow_test_cache_" force="true"/>
+        <env name="QUEUE_CONNECTION" value="redis" force="true"/>
+        <server name="QUEUE_CONNECTION" value="redis" force="true"/>
+        <env name="SESSION_DRIVER" value="redis" force="true"/>
+        <server name="SESSION_DRIVER" value="redis" force="true"/>
+        <env name="SESSION_CONNECTION" value="session" force="true"/>
+        <server name="SESSION_CONNECTION" value="session" force="true"/>
+        <env name="SANCTUM_STATEFUL_DOMAINS" value="localhost,localhost:8088,localhost:8443" force="true"/>
+        <server name="SANCTUM_STATEFUL_DOMAINS" value="localhost,localhost:8088,localhost:8443" force="true"/>
+        <env name="HASH_DRIVER" value="argon2id" force="true"/>
+        <server name="HASH_DRIVER" value="argon2id" force="true"/>
+        <env name="ARGON_MEMORY" value="64" force="true"/>
+        <server name="ARGON_MEMORY" value="64" force="true"/>
+        <env name="ARGON_TIME" value="1" force="true"/>
+        <server name="ARGON_TIME" value="1" force="true"/>
+        <env name="PASSWORDS_CHECK_PWNED" value="false" force="true"/>
+        <server name="PASSWORDS_CHECK_PWNED" value="false" force="true"/>
+        <env name="SESSION_COOKIE_MODE" value="auto" force="true"/>
+        <server name="SESSION_COOKIE_MODE" value="auto" force="true"/>
+        <env name="MAIL_MAILER" value="array" force="true"/>
+        <server name="MAIL_MAILER" value="array" force="true"/>
+        <env name="TRUSTED_PROXIES" value="*" force="true"/>
+        <server name="TRUSTED_PROXIES" value="*" force="true"/>
+        <env name="LOG_CHANNEL" value="silent" force="true"/>
+        <server name="LOG_CHANNEL" value="silent" force="true"/>
+        <env name="PULSE_ENABLED" value="false"/>
+        <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="NIGHTWATCH_ENABLED" value="false"/>
+    </php>
+</phpunit>

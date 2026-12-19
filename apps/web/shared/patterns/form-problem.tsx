@@ -1,0 +1,125 @@
+"use client";
+
+import * as React from "react";
+
+import { ApiError } from "@/shared/api-client";
+import { formatWait, m } from "@/shared/i18n";
+import { Alert } from "@/shared/ui/alert";
+
+/** A failure that is not a field error: the form shows it as a banner at the top and keeps what the user typed. */
+export type Problem =
+  | { kind: "rate_limited"; seconds: number }
+  | { kind: "network" }
+  | { kind: "unexpected"; requestId: string | null }
+  | { kind: "custom"; title: string; body?: string };
+
+/** 429 with a long wait is the progressive lock of BR-SEC-02 (10 failures in 15 minutes): worded as a block. */
+const LOCK_THRESHOLD_SECONDS = 300;
+
+export function toProblem(error: unknown): Problem {
+  if (error instanceof ApiError) {
+    if (error.isNetwork) return { kind: "network" };
+    if (error.isRateLimited)
+      return { kind: "rate_limited", seconds: error.retryAfterSeconds ?? 60 };
+    return { kind: "unexpected", requestId: error.requestId };
+  }
+  return { kind: "unexpected", requestId: null };
+}
+
+/** Seconds left of a 429 wait (0 when the problem is not a rate limit). Restarts when a new problem object arrives. */
+export function useCountdown(problem: Problem | null): number {
+  const seconds = problem?.kind === "rate_limited" ? problem.seconds : null;
+  const [state, setState] = React.useState({
+    problem,
+    remaining: seconds ?? 0,
+  });
+  if (state.problem !== problem) setState({ problem, remaining: seconds ?? 0 });
+
+  React.useEffect(() => {
+    if (seconds === null) return;
+    const end = Date.now() + seconds * 1000;
+    const timer = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setState((current) =>
+        current.problem === problem ? { problem, remaining } : current,
+      );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [problem, seconds]);
+
+  return seconds === null ? 0 : state.remaining;
+}
+
+/** True while a 429 asks the user to wait: the submit button stays disabled until the time passes. */
+export function useBlocked(problem: Problem | null): boolean {
+  return useCountdown(problem) > 0;
+}
+
+export function FormProblemAlert({
+  problem,
+  id,
+}: {
+  problem: Problem | null;
+  id?: string;
+}) {
+  const remaining = useCountdown(problem);
+  if (!problem) return null;
+
+  switch (problem.kind) {
+    case "rate_limited": {
+      const locked = problem.seconds >= LOCK_THRESHOLD_SECONDS;
+      return (
+        <Alert
+          id={id}
+          tabIndex={-1}
+          tone="warning"
+          role="alert"
+          title={m.problems.rateLimitedTitle}
+        >
+          {remaining > 0 ? (
+            <>
+              {locked ? `${m.problems.lockedBody} ` : null}
+              Tente de novo em{" "}
+              <span aria-live="off">{formatWait(remaining)}</span>.
+            </>
+          ) : (
+            m.problems.rateLimitedReady
+          )}
+        </Alert>
+      );
+    }
+    case "network":
+      return (
+        <Alert id={id} tabIndex={-1} tone="critical" role="alert">
+          {m.problems.network}
+        </Alert>
+      );
+    case "unexpected":
+      return (
+        <Alert
+          id={id}
+          tabIndex={-1}
+          tone="critical"
+          role="alert"
+          title={m.problems.unexpectedTitle}
+        >
+          {m.problems.unexpectedBody}
+          {problem.requestId
+            ? ` ${m.problems.requestCode}: ${problem.requestId}`
+            : ""}
+        </Alert>
+      );
+    case "custom":
+      return (
+        <Alert
+          id={id}
+          tabIndex={-1}
+          tone="critical"
+          role="alert"
+          title={problem.title}
+        >
+          {problem.body}
+        </Alert>
+      );
+  }
+}

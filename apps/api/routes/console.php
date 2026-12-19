@@ -1,0 +1,19 @@
+<?php
+
+use App\Support\Health\Heartbeat;
+use App\Support\Queue\HeartbeatJob;
+use Illuminate\Support\Facades\Schedule;
+
+// One scheduler process (`schedule:work`, container "scheduler") evaluates this every minute (async-cache-files.md 2).
+// onOneServer() takes a lock in Valkey, so a second scheduler instance would not run the same task twice.
+
+// Liveness: the scheduler marks itself, and queues a job whose execution marks the worker (health/ready reads both).
+Schedule::call(fn () => app(Heartbeat::class)->beat(Heartbeat::SCHEDULER))
+    ->name('heartbeat:scheduler')->everyMinute()->onOneServer();
+Schedule::job(new HeartbeatJob)
+    ->name('heartbeat:worker')->everyMinute()->onOneServer();
+
+// Housekeeping (BR-SEC-12): reset tokens (1 h), device tokens after their grace period, failed jobs after 30 days.
+Schedule::command('auth:clear-resets')->daily()->onOneServer()->withoutOverlapping();
+Schedule::command('auth:prune-remember-tokens')->daily()->onOneServer()->withoutOverlapping();
+Schedule::command('queue:prune-failed --hours=720')->daily()->onOneServer()->withoutOverlapping();

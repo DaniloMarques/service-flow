@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+/* Inter comes from next/font (app/layout.tsx); the rest of the theme is generated from docs/design/tokens.json */
+@theme inline {
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    @apply bg-bg-canvas type-body-md font-sans text-text-default antialiased;
+  }
+
+  body {
+    @apply min-h-dvh;
+  }
+
+  /* One focus style for every focusable element */
+  :where(
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    [tabindex]
+  ):focus-visible {
+    outline: var(--border-width-focus) solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Placeholders use text.secondary */
+  ::placeholder {
+    color: var(--color-text-secondary);
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
