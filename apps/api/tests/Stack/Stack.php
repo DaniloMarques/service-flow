@@ -76,17 +76,20 @@ final class Stack
         return 'a long and unusual passphrase '.random_int(1000, 9999);
     }
 
-    /** Registers a company through the API and leaves the client signed in. @return array{email: string, password: string} */
+    /** Registers a company through the API and leaves the client signed in. The account is deleted by StackAccounts::forgetRegistered(). @return array{email: string, password: string, company_id: string} */
     public static function register(StackClient $client, string $label): array
     {
         $email = self::email($label);
         $password = self::password();
         $client->csrf();
-        $response = $client->post('/api/v1/auth/register-company', ['company_name' => "G05 $label", 'name' => "Owner $label", 'email' => $email, 'password' => $password]);
+        $response = $client->post('/api/v1/auth/register-company', ['company_name' => "G08 $label", 'name' => "Owner $label", 'email' => $email, 'password' => $password]);
         if ($response->status !== 201) {
             throw new RuntimeException("Signup failed ({$response->status}): {$response->body}");
         }
 
-        return ['email' => $email, 'password' => $password];
+        $account = ['email' => $email, 'password' => $password, 'company_id' => (string) ($response->json()['data']['company']['id'] ?? '')];
+        StackAccounts::remember($account);
+
+        return $account;
     }
 }

@@ -192,19 +192,68 @@ for (const [scheme, base] of schemes) {
       assert.doesNotMatch(missingHtml, /Usuários/, "no menu item the role cannot see");
     });
 
-    test("the session header cannot be forged by a client", async () => {
+    test("the session header cannot be forged by a client: no cookie, prefetch, a path the matcher skips", async () => {
+      // A complete `me`, as proxy.ts would hand it to the layout, with an identity that exists nowhere
+      const me = {
+        user: { id: "0193a5c2-7b1e-7001-9a1b-000000000001", name: "FORJADO Intruso", email: "forjado@example.test" },
+        company: { id: "0193a5c2-7b1e-7064-9a1b-000000000064", name: "Empresa FORJADA", locale: "pt-BR", currency_code: "BRL", timezone: "America/Sao_Paulo", has_logo: false },
+        membership: { role_key: "owner", role_name: "owner", status: "active", joined_at: "2026-12-01T12:00:00Z" },
+        memberships: [],
+        permissions: {},
+        technician_id: null,
+        session: { idle_expires_at: new Date(Date.now() + 7_200_000).toISOString(), absolute_expires_at: new Date(Date.now() + 43_200_000).toISOString(), remember: false },
+      };
+      const forged = Buffer.from(JSON.stringify({ me, serverNow: Date.now(), requestId: null })).toString("base64url");
       const anonymous = visitor(base);
-      const forged = Buffer.from(
-        JSON.stringify({ me: { user: { id: "x", name: "Intruso", email: "x@x" }, membership: { role_key: "owner" } }, serverNow: Date.now() }),
-      ).toString("base64url");
-      const noCookie = await anonymous.fetch("/dashboard", { headers: { "x-sf-session": forged } });
-      assert.equal(noCookie.status, 307, "a forged header does not replace the session");
+      const attempts = [
+        ["/dashboard", {}],
+        ["/dashboard", { "next-router-prefetch": "1" }],
+        ["/dashboard", { "next-router-prefetch": "0" }],
+        ["/dashboard", { purpose: "prefetch" }],
+        ["/dashboard?_rsc=abc", { rsc: "1", "next-router-prefetch": "1", accept: "text/x-component" }],
+        ["/account", { "next-router-prefetch": "1" }],
+        ["/settings.txt", {}],
+        ["/settings.xml", {}],
+        ["/settings.png", {}],
+        ["/settings/users.map", {}],
+      ];
 
+      for (const [path, extra] of attempts) {
+        const label = `${path} ${JSON.stringify(extra)}`;
+        const response = await anonymous.fetch(path, { headers: { accept: "text/html", "x-sf-session": forged, ...extra } });
+        const text = await response.text();
+        assert.doesNotMatch(text, /FORJADO|Empresa FORJADA|forjado@example/, `${label}: the forged identity was rendered`);
+        assert.doesNotMatch(text, /aria-label="Navegação principal"/, `${label}: the protected shell was rendered`);
+        // A redirect to the login, or (prefetch headers that Next.js lets through) the neutral "unavailable" page: never the shell
+        if (response.status === 200) assert.match(text, /O serviço está indisponível/, `${label}: 200 that is not the neutral page`);
+      }
+
+      // The same forged header with a real session is just ignored: the page shows the real user
       const v = visitor(base);
       await v.login(users.ownerA);
       const html = await (await v.fetch("/dashboard", { headers: { "x-sf-session": forged } })).text();
       assert.match(html, /Owner a/);
-      assert.doesNotMatch(html, /Intruso/);
+      assert.doesNotMatch(html, /FORJADO/);
+    });
+
+    test("the internal headers of the guard are dropped at the edge: a forged x-sf-pathname cannot steer the way back", async () => {
+      const anonymous = visitor(base);
+      // /settings.txt is skipped by the matcher, so only the layout redirects here; it reads x-sf-pathname if it arrives
+      const response = await anonymous.fetch("/settings.txt", { headers: { accept: "text/html", "x-sf-pathname": "/forged-way-back" } });
+      await response.text();
+
+      assert.equal(response.status, 307);
+      assert.doesNotMatch(response.headers.get("location") ?? "", /forged-way-back/);
+    });
+
+    test("a redirect never takes its origin from Host or X-Forwarded-Host sent by the client", async () => {
+      const anonymous = visitor(base);
+      const response = await anonymous.fetch("/dashboard", { headers: { host: "evil.example", "x-forwarded-host": "evil.example" } });
+      await response.text();
+
+      assert.equal(response.status, 307);
+      assert.equal(new URL(response.headers.get("location"), base).origin, new URL(base).origin);
+      assert.doesNotMatch(response.headers.get("location") ?? "", /evil\.example/);
     });
 
     test("the guard call renews the inactivity time on the server; a prefetch does not (effect documented in)", async () => {

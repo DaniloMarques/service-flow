@@ -41,6 +41,29 @@ test('retry_after is larger than the longest job timeout, with room to spare', f
         ->and(config('queue.connections.redis.connection'))->toBe('queue');
 });
 
+test('a job dispatched inside a transaction reaches the queue only after the commit, and never when it rolls back', function (): void {
+    $queue = Redis::connection('queue');
+    $sizes = [];
+
+    DB::transaction(function () use (&$sizes, $queue): void {
+        dispatch(new RecordingJob('default', 'after-commit'));
+        $sizes['inside'] = $queue->llen('queues:default');
+    });
+    $sizes['after commit'] = $queue->llen('queues:default');
+
+    try {
+        DB::transaction(function (): void {
+            dispatch(new RecordingJob('default', 'rolled-back'));
+            throw new RuntimeException('rollback');
+        });
+    } catch (RuntimeException) {
+    }
+    $sizes['after rollback'] = $queue->llen('queues:default');
+
+    expect(config('queue.connections.redis.after_commit'))->toBeTrue()
+        ->and($sizes)->toBe(['inside' => 0, 'after commit' => 1, 'after rollback' => 1]);
+});
+
 test('backoff carries jitter: every delay stays within 20% of its base and the values are not all equal', function (): void {
     $samples = [];
     foreach (range(1, 200) as $i) {

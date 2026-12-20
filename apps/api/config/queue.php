@@ -71,7 +71,8 @@ return [
             // Larger than the longest job timeout (300 s of the maintenance queue) plus slack, or a running job is delivered twice
             'retry_after' => (int) env('REDIS_QUEUE_RETRY_AFTER', 360),
             'block_for' => null,
-            'after_commit' => false,
+            // A job dispatched inside a transaction reaches the queue only after the commit (ADR-0005 item 2)
+            'after_commit' => true,
         ],
 
         'deferred' => [

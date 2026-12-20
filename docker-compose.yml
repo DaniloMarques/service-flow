@@ -2,13 +2,73 @@
 # Everything runs in containers; nothing is installed on the host.
 name: serviceflow
 
+# Runtime environment of the processes that serve users (api, queue, scheduler): an explicit list, never the whole .env
+# Not here, on purpose: POSTGRES_PASSWORD (superuser), the passwords of sf_owner and sf_maintenance
+# (BYPASSRLS) and the seed password. `make check-api-secrets` fails if one of them shows up in a running container.
+x-api-env: &api-env
+  APP_NAME: ${APP_NAME}
+  APP_ENV: ${APP_ENV}
+  APP_DEBUG: ${APP_DEBUG}
+  APP_URL: ${APP_URL}
+  APP_KEY: ${APP_KEY}
+  APP_LOCALE: ${APP_LOCALE}
+  APP_FALLBACK_LOCALE: ${APP_FALLBACK_LOCALE}
+  LOG_CHANNEL: ${LOG_CHANNEL}
+  LOG_LEVEL: ${LOG_LEVEL}
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES}
+  DB_CONNECTION: ${DB_CONNECTION}
+  DB_HOST: ${DB_HOST}
+  DB_PORT: ${DB_PORT}
+  DB_DATABASE: ${DB_DATABASE}
+  DB_USERNAME: ${DB_USERNAME}
+  DB_PASSWORD: ${DB_PASSWORD}
+  REDIS_CLIENT: ${REDIS_CLIENT}
+  REDIS_HOST: ${REDIS_HOST}
+  REDIS_PORT: ${REDIS_PORT}
+  REDIS_PASSWORD: ${REDIS_PASSWORD}
+  REDIS_PREFIX: ${REDIS_PREFIX}
+  REDIS_DB: ${REDIS_DB}
+  REDIS_CACHE_DB: ${REDIS_CACHE_DB}
+  REDIS_SESSION_DB: ${REDIS_SESSION_DB}
+  REDIS_QUEUE_DB: ${REDIS_QUEUE_DB}
+  REDIS_LIMITER_DB: ${REDIS_LIMITER_DB}
+  SESSION_DRIVER: ${SESSION_DRIVER}
+  SESSION_CONNECTION: ${SESSION_CONNECTION}
+  SESSION_LIFETIME: ${SESSION_LIFETIME}
+  SESSION_ABSOLUTE_MINUTES: ${SESSION_ABSOLUTE_MINUTES}
+  SESSION_REMEMBER_DAYS: ${SESSION_REMEMBER_DAYS}
+  SESSION_COOKIE_MODE: ${SESSION_COOKIE_MODE}
+  SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS}
+  CACHE_STORE: ${CACHE_STORE}
+  QUEUE_CONNECTION: ${QUEUE_CONNECTION}
+  REDIS_QUEUE_CONNECTION: ${REDIS_QUEUE_CONNECTION}
+  REDIS_QUEUE_RETRY_AFTER: ${REDIS_QUEUE_RETRY_AFTER}
+  HASH_DRIVER: ${HASH_DRIVER}
+  PASSWORDS_CHECK_PWNED: ${PASSWORDS_CHECK_PWNED}
+  MAIL_MAILER: ${MAIL_MAILER}
+  MAIL_HOST: ${MAIL_HOST}
+  MAIL_PORT: ${MAIL_PORT}
+  MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS}
+  MAIL_FROM_NAME: ${MAIL_FROM_NAME}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+  AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
+  AWS_BUCKET: ${AWS_BUCKET}
+  AWS_USE_PATH_STYLE_ENDPOINT: ${AWS_USE_PATH_STYLE_ENDPOINT}
+  AWS_ENDPOINT: ${AWS_ENDPOINT}
+  STORAGE_PUBLIC_ENDPOINT: ${STORAGE_PUBLIC_ENDPOINT}
+  STORAGE_CORS_ORIGINS: ${STORAGE_CORS_ORIGINS}
+  STORAGE_TEST_BUCKET: ${STORAGE_TEST_BUCKET}
+  # Proof route of the attachment delivery: off, except while `make verify-delivery` runs
+  FILES_POC_ROUTES: ${FILES_POC_ROUTES:-false}
+
 x-api: &api
   build:
     context: infra/php
   image: serviceflow-api:dev
   user: "${APP_UID:-1000}:${APP_GID:-1000}"
   working_dir: /var/www/html
-  env_file: .env
+  environment: *api-env
   volumes:
     - ./apps/api:/var/www/html
     # Read only: the contract tests validate responses against docs/architecture/api/openapi/openapi.yaml
@@ -20,15 +80,27 @@ x-api: &api
       condition: service_healthy
     storage:
       condition: service_healthy
-  environment:
-    # Proof route of the attachment delivery: off, except while `make verify-delivery` runs
-    FILES_POC_ROUTES: ${FILES_POC_ROUTES:-false}
   restart: unless-stopped
+
+# Fixed subnet: the internal listener of the proxy (8081) answers only containers of this network and never the
+# gateway (172.30.123.1), which is how the host reaches a container address. infra/nginx/default.conf repeats the
+# subnet in its `allow` lines and the proxy has a fixed address so the proof can reach it: change them together.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.123.0/24
+          gateway: 172.30.123.1
+          # Dynamic addresses come from the upper half, so the fixed address of the proxy (.2) is always free
+          ip_range: 172.30.123.128/25
 
 services:
   proxy:
     image: nginx:1-alpine
     container_name: serviceflow-proxy
+    networks:
+      default:
+        ipv4_address: 172.30.123.2
     ports:
       - "127.0.0.1:${PROXY_HTTP_PORT:-8088}:80"
       # HTTPS answers only after `make certs` (self signed certificate); without it the port stays closed
@@ -83,6 +155,21 @@ services:
       timeout: 3s
       retries: 3
 
+  # Not part of the running stack (profile "tools"): `docker compose run` starts it for one command. It is the only place
+  # where the credentials of sf_owner (migrations, test setup) and sf_maintenance (BYPASSRLS, tests) and the seed
+  # password exist inside a container. Used by make migrate, seed, test-api and the proofs that run Pest.
+  api-tools:
+    <<: *api
+    profiles: ["tools"]
+    restart: "no"
+    environment:
+      <<: *api-env
+      DB_OWNER_USERNAME: ${DB_OWNER_USERNAME}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD}
+      DB_MAINTENANCE_USERNAME: ${DB_MAINTENANCE_USERNAME}
+      DB_MAINTENANCE_PASSWORD: ${DB_MAINTENANCE_PASSWORD}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD}
+
   web:
     build:
       context: infra/node
@@ -96,7 +183,15 @@ services:
       NEXT_TELEMETRY_DISABLED: "1"
       # Internal listener of the proxy (infra/nginx/default.conf): the Next.js server calls the API here
       API_INTERNAL_URL: http://proxy:8081
-    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0", "--port", "3000"]
+      # Public origins of the app: the only origins a redirect of the access guard may point to. Never taken from
+      # the Host header of the request.
+      WEB_PUBLIC_ORIGINS: http://localhost:${PROXY_HTTP_PORT:-8088},https://localhost:${PROXY_HTTPS_PORT:-8443},http://127.0.0.1:${PROXY_HTTP_PORT:-8088},https://127.0.0.1:${PROXY_HTTPS_PORT:-8443}
+    # WEB_SESSION_SIGNING_KEY signs the session that proxy.ts hands to the layouts. It is made at each
+    # start, lives only in the memory and environment of this process and is in no file: nothing a client sends can carry it.
+    command:
+      - sh
+      - -c
+      - 'WEB_SESSION_SIGNING_KEY="$$(head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n")" && export WEB_SESSION_SIGNING_KEY && exec npm run dev -- --hostname 0.0.0.0 --port 3000'
     ports:
       - "127.0.0.1:${WEB_PORT:-3100}:3000"
     volumes:
@@ -104,7 +199,8 @@ services:
       # Read only: the generators of the web app read the design tokens and the OpenAPI contract (npm run tokens, api:types)
       - ./docs:/docs:ro
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      # A public page: "/" would redirect to the public origin (WEB_PUBLIC_ORIGINS), which is not reachable from inside
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/login"]
       interval: 10s
       timeout: 5s
       retries: 12

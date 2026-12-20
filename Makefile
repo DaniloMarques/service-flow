@@ -3,11 +3,14 @@
 
 COMPOSE   ?= docker compose
 RUN_API   = $(COMPOSE) run --rm -T api
+# Same container as RUN_API plus the credentials of sf_owner and sf_maintenance and the seed password: the one
+# explicit path for migrations, the seed and the tests that connect as those roles. The running api never has them.
+RUN_TOOLS = $(COMPOSE) run --rm -T api-tools
 RUN_WEB   = $(COMPOSE) run --rm -T web
 ARGS     ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs api-shell web-shell composer artisan npm install test test-api test-web lint lint-api lint-web fmt migrate seed fresh db-roles certs storage-prepare verify-storage verify-delivery check-frontend-secrets verify-auth verify-auth-browser verify-ssr-guard test-e2e tokens api-types verify-queues queue-failed queue-retry queue-restart schedule-list heartbeat
+.PHONY: help up down ps logs api-shell web-shell composer artisan npm install test test-api test-web lint lint-api lint-web fmt migrate seed fresh db-roles certs storage-prepare verify-storage verify-delivery check-frontend-secrets verify-auth verify-auth-browser verify-ssr-guard test-e2e test-e2e-essential check-log-redaction tokens api-types check-api-secrets check-internal-listener verify-queues queue-failed queue-retry queue-restart schedule-list heartbeat check-docs check-openapi build-web ci ci-stack verify-all
 
 help: ## List the available commands
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -15,10 +18,11 @@ help: ## List the available commands
 .env:
 	cp .env.example .env
 
-apps/api/vendor/autoload.php: .env
+# .env is order-only: a freshly copied .env (CI) must not make a restored vendor or node_modules look outdated
+apps/api/vendor/autoload.php: | .env
 	$(RUN_API) composer install --no-interaction
 
-apps/web/node_modules/.bin/next: .env
+apps/web/node_modules/.bin/next: | .env
 	$(RUN_WEB) npm ci
 
 install: apps/api/vendor/autoload.php apps/web/node_modules/.bin/next ## Install PHP and Node dependencies (only when missing)
@@ -78,6 +82,7 @@ define RUN_STACK_TESTS
 		-e STACK_CA_FILE=/certs/localhost.crt -v "$(CURDIR)/$(CERT_DIR):/certs:ro" \
 		-e STACK_HTTP_URL=http://localhost:$$(grep -E '^PROXY_HTTP_PORT=' .env | cut -d= -f2) \
 		-e STACK_HTTPS_URL=https://localhost:$$(grep -E '^PROXY_HTTPS_PORT=' .env | cut -d= -f2) \
+		-e STACK_INTERNAL_URL=http://172.30.123.2:8081 \
 		-e DB_HOST=127.0.0.1 -e DB_PORT=$$(grep -E '^POSTGRES_PORT=' .env | cut -d= -f2) \
 		-e REDIS_HOST=127.0.0.1 -e REDIS_PORT=$$(grep -E '^VALKEY_PORT=' .env | cut -d= -f2) \
 		-e AWS_ENDPOINT=http://localhost:$$(grep -E '^STORAGE_S3_PORT=' .env | cut -d= -f2) \
@@ -90,6 +95,7 @@ verify-auth: ## Proof against the real proxy: http://localhost:8088 and https://
 	@test -f $(CERT_DIR)/localhost.crt || { echo "Run 'make certs' and 'make up' first (HTTPS is part of the proof)."; exit 1; }
 	$(MAKE) seed
 	$(call RUN_STACK_TESTS,auth)
+	$(MAKE) check-internal-listener
 
 verify-auth-browser: ## Cookies and CSRF with a real headless Chromium (pulls the Alpine chromium package into a throwaway container)
 	@test -f $(CERT_DIR)/localhost.crt || { echo "Run 'make certs' and 'make up' first."; exit 1; }
@@ -104,7 +110,7 @@ verify-auth-browser: ## Cookies and CSRF with a real headless Chromium (pulls th
 verify-delivery: ## Proof: X-Accel-Redirect delivery through the real proxy (turns the proof route on for the run; needs make up and make certs)
 	@test -f $(CERT_DIR)/localhost.crt || { echo "Run 'make certs' and 'make up' first (HTTPS is part of the proof)."; exit 1; }
 	$(MAKE) seed
-	$(RUN_API) vendor/bin/pest tests/Feature/Files/AttachmentDeliveryTest.php
+	$(RUN_TOOLS) vendor/bin/pest tests/Feature/Files/AttachmentDeliveryTest.php
 	FILES_POC_ROUTES=true $(COMPOSE) up -d --no-deps --force-recreate --wait api
 	$(COMPOSE) restart proxy
 	@rc=0; $(call RUN_STACK_TESTS,delivery) || rc=$$?; \
@@ -114,16 +120,39 @@ verify-delivery: ## Proof: X-Accel-Redirect delivery through the real proxy (tur
 verify-storage: ## Proof: signed PUT, real engine, worker, public host, CORS (in the Compose network and from the host port)
 	$(COMPOSE) up -d --wait storage
 	$(MAKE) storage-prepare
-	$(RUN_API) vendor/bin/pest tests/Feature/Files
+	$(RUN_TOOLS) vendor/bin/pest tests/Feature/Files
 	$(call RUN_STACK_TESTS,storage)
-	$(MAKE) check-frontend-secrets
+	$(MAKE) check-frontend-secrets check-api-secrets
 
 check-frontend-secrets: ## The web container receives no storage or database secret and the web sources name none
-	@leaks=$$($(COMPOSE) exec -T web env | grep -E '^(AWS_|STORAGE_|APP_KEY|DB_|POSTGRES_|SF_|REDIS_PASSWORD|SEED_)' | sed 's/=.*/=.../' || true); \
+	@envdump=$$($(COMPOSE) exec -T web env) || { echo "The web service is not running: nothing was checked (run make up)"; exit 1; }; \
+	leaks=$$(echo "$$envdump" | grep -E '^(AWS_|STORAGE_|APP_KEY|DB_|POSTGRES_|SF_|REDIS_PASSWORD|SEED_)' | sed 's/=.*/=.../' || true); \
 	if [ -n "$$leaks" ]; then echo "The web container has secrets:"; echo "$$leaks"; exit 1; fi; \
 	hits=$$(grep -rEl "AWS_SECRET|AWS_ACCESS|STORAGE_PUBLIC|X-Amz-|s3://" apps/web --include=*.ts --include=*.tsx --include=*.mjs --include=*.mts --exclude=schema.d.ts --exclude-dir=node_modules --exclude-dir=.next || true); \
 	if [ -n "$$hits" ]; then echo "Web sources that name storage secrets:"; echo "$$hits"; exit 1; fi; \
 	echo "web container environment and web sources: no storage or database secret"
+
+check-api-secrets: ## The running api, queue and scheduler hold no superuser, sf_owner, sf_maintenance or seed credential
+	@for service in api queue scheduler; do \
+		envdump=$$($(COMPOSE) exec -T $$service env) || { echo "The $$service service is not running: nothing was checked (run make up)"; exit 1; }; \
+		leaks=$$(echo "$$envdump" | grep -E '^(POSTGRES_|SF_|DB_OWNER|DB_MAINTENANCE|SEED_)' | sed 's/=.*/=.../' || true); \
+		if [ -n "$$leaks" ]; then echo "The $$service container has credentials it must not have:"; echo "$$leaks"; exit 1; fi; \
+	done; \
+	echo "api, queue and scheduler environments: no superuser, owner, maintenance or seed credential"
+
+check-log-redaction: ## Requests with a fictitious reset token, invitation token, e-mail and search leave none of them in the proxy or web logs
+	@mark=logcheck$$(date +%s); \
+	for path in "reset-password/$$mark-token?email=$$mark%40example.test" "invitations/$$mark-invite" "customers?search=$$mark-search"; do \
+		$(COMPOSE) exec -T web wget -q -O /dev/null "http://proxy/$$path" 2>/dev/null || true; \
+	done; \
+	sleep 2; logs=$$($(COMPOSE) logs --no-color --since 2m proxy web 2>&1); \
+	leaks=$$(echo "$$logs" | grep -c "$$mark" || true); \
+	shown=$$(echo "$$logs" | grep -cE 'reset-password/\[redacted\]\?email=\[redacted\]|invitations/\[redacted\]|search=\[redacted\]' || true); \
+	if [ "$$leaks" != "0" ] || [ "$$shown" -lt 3 ]; then echo "log redaction failed: $$leaks lines with the fictitious values, $$shown redacted lines (3 expected)"; echo "$$logs" | grep "$$mark" | head -5; exit 1; fi; \
+	echo "proxy and web logs: 0 lines with the fictitious token, e-mail or search value; $$shown redacted lines in the proxy log"
+
+check-internal-listener: ## The internal listener of the proxy (8081) from the web container: only GET /auth/me, 400 on bad forwarded headers
+	$(COMPOSE) exec -T web node --input-type=module - < infra/tools/check-internal-listener.mjs
 
 # Frontend proofs. Throwaway containers on the host network: localhost:8088 and localhost:8443 are the real ports.
 # The seeded users (make seed) are the only accounts used; each test signs out and the password test restores it.
@@ -149,10 +178,18 @@ verify-ssr-guard: ## Proof: the SSR guard of the Next.js server through the real
 # on the host or in an image. Playwright's own browsers are not used (they are over 1 GB).
 PLAYWRIGHT_VERSION ?= 1.66.1
 
+# The essential subset of the pull request (ADR-0007 item 9): login with the `__Host-` cookie in a real Chromium over
+# HTTPS and HTTP, logout, a protected page without a session, and the expired session screens. Same file, a name filter.
+E2E_FILTER ?=
+ESSENTIAL_E2E = login, shell|without a session redirects|expired session
+
+test-e2e-essential: ## The essential end to end flows of the pull request (login, logout, expired session, __Host- in HTTPS): a subset of test-e2e
+	$(MAKE) test-e2e E2E_FILTER='--test-name-pattern="$(ESSENTIAL_E2E)"'
+
 test-e2e: ## End to end flows in a real Chromium: login, shell, logout, expired and revoked sessions, warning, keyboard, responsive
 	@test -f $(CERT_DIR)/localhost.crt || { echo "Run 'make certs' and 'make up' first (HTTPS is part of the proof)."; exit 1; }
 	$(MAKE) seed
-	$(call RUN_E2E,sh -c 'apk add --no-cache chromium font-inter >/dev/null 2>&1 && mkdir -p /tmp/pw && cd /tmp/pw && npm i --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION) >/dev/null 2>&1 && cp -r /e2e /tmp/pw/e2e && node --test --test-concurrency=1 e2e/browser/flows.test.mjs',)
+	$(call RUN_E2E,sh -c 'apk add --no-cache chromium font-inter >/dev/null 2>&1 && mkdir -p /tmp/pw && cd /tmp/pw && npm i --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION) >/dev/null 2>&1 && cp -r /e2e /tmp/pw/e2e && node --test --test-concurrency=1 $(E2E_FILTER) e2e/browser/flows.test.mjs',)
 
 tokens: ## Regenerate apps/web/app/tokens.css from docs/design/tokens.json
 	$(RUN_WEB) npm run tokens
@@ -166,8 +203,8 @@ verify-queues: ## Proof against the running worker, scheduler and Mailpit (takes
 	$(COMPOSE) restart queue scheduler
 	$(call RUN_STACK_TESTS,queues)
 
-test-api: ## Pest (needs postgres and valkey, started on demand)
-	$(RUN_API) vendor/bin/pest
+test-api: ## Pest (needs postgres and valkey, started on demand), with the owner and maintenance credentials of the test path
+	$(RUN_TOOLS) vendor/bin/pest
 
 test-web: ## Vitest
 	$(RUN_WEB) npm test
@@ -192,11 +229,11 @@ fmt: ## Format PHP (Pint) and the web app (Prettier)
 storage-prepare: ## Create the private bucket(s) if missing and apply the CORS rule (PUT from the app origin); idempotent
 	$(RUN_API) php artisan storage:prepare
 
-migrate: ## Run migrations as sf_owner (the runtime role sf_app cannot do DDL)
-	$(RUN_API) php artisan migrate --database=pgsql_owner --force
+migrate: ## Run migrations as sf_owner (credentials injected into this one run only; the runtime role sf_app cannot do DDL)
+	$(RUN_TOOLS) php artisan migrate --database=pgsql_owner --force
 
 seed: ## Create the fictitious development data (companies A and B, local only)
-	$(RUN_API) php artisan db:seed --force
+	$(RUN_TOOLS) php artisan db:seed --force
 
 db-roles: ## Re-apply the PostgreSQL roles script (idempotent) on an existing volume
 	$(COMPOSE) exec -T postgres sh /docker-entrypoint-initdb.d/02-create-roles.sh
@@ -228,3 +265,31 @@ fresh: ## Recreate the PostgreSQL database (deletes its data volume), then migra
 	$(COMPOSE) up -d --wait postgres
 	$(MAKE) migrate
 	$(MAKE) seed
+
+# ---- CI reproduction (docs/development.md, .github/workflows/ci.yml) ----
+# Every check runs in a throwaway or compose container: nothing but docker, make and sh is needed on the host.
+
+check-docs: ## Typography of the text files and relative links between documents
+	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/repo:ro" -w /repo node:24-alpine node infra/tools/check-docs.mjs
+
+check-openapi: ## Validate openapi.yaml (OpenAPI 3.1) and every example in it against its schema (installs the validator in a throwaway container)
+	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache -v "$(CURDIR):/repo:ro" -w /repo python:3.13-alpine \
+		sh -c 'pip install -q --no-warn-script-location openapi-spec-validator==0.9.0 jsonschema==4.26.0 pyyaml==6.0.5 referencing==0.37.0 2>&1 | grep -v notice; python infra/tools/validate-openapi.py'
+
+# The build runs with a tmpfs over .next, so it never overwrites the cache of the running dev server.
+build-web: ## next build in a throwaway container (production build check)
+	docker run --rm --user "$$(id -u):$$(id -g)" --tmpfs /app/.next:rw,mode=1777 -e NEXT_TELEMETRY_DISABLED=1 \
+		-v "$(CURDIR)/apps/web:/app" -v "$(CURDIR)/docs:/docs:ro" -w /app serviceflow-web:dev npm run build
+
+ci-stack: ## The "stack" job of the CI: up, certs, the real-proxy checks, the log check and the essential end to end flows
+	$(MAKE) up
+	$(MAKE) certs
+	$(MAKE) up
+	$(MAKE) verify-auth verify-ssr-guard verify-storage verify-delivery verify-queues check-log-redaction
+	$(MAKE) test-e2e-essential
+
+ci: .env install ## Same sequence as .github/workflows/ci.yml (docs, openapi, api, web, stack), stops at the first failure, prints times
+	@infra/tools/run-steps.sh ci check-docs check-openapi lint-api test-api lint-web test-web build-web ci-stack
+
+verify-all: .env install ## Every check in order (stack, browser, e2e); needs make up and make certs; stops at the first failure
+	@infra/tools/run-steps.sh verify-all verify-storage verify-delivery verify-auth verify-auth-browser verify-ssr-guard verify-queues test-e2e check-log-redaction

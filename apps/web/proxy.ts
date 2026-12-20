@@ -4,6 +4,7 @@ import { fetchSession } from "@/shared/api-client/server";
 import { homeFor, isPublicPath } from "@/shared/lib/routes";
 import { safeNextPath } from "@/shared/lib/safe-next";
 import { authScreenPath } from "@/shared/session/auth-redirect";
+import { publicOrigin } from "@/shared/session/public-origin";
 import {
   encodeSession,
   GUARD_REQUEST_ID_HEADER,
@@ -11,14 +12,13 @@ import {
   SESSION_HEADER,
 } from "@/shared/session/server-constants";
 
-// Next.js only accepts an absolute Location from the proxy. The origin is the one the browser used (8088 or 8443),
-// which the edge proxy reports in X-Forwarded-Proto and X-Forwarded-Host.
+// Next.js only accepts an absolute Location from the proxy. The origin is one of the configured public origins
+// (WEB_PUBLIC_ORIGINS), chosen by the scheme and host that the edge proxy reports, never built from the Host header.
 function redirectTo(request: NextRequest, path: string): NextResponse {
-  const proto =
-    request.headers.get("x-forwarded-proto") === "https" ? "https" : "http";
-  const host =
-    request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  const origin = host ? `${proto}://${host}` : request.nextUrl.origin;
+  const origin = publicOrigin(
+    request.headers.get("x-forwarded-proto"),
+    request.headers.get("x-forwarded-host") ?? request.headers.get("host"),
+  );
   const response = NextResponse.redirect(new URL(path, origin), 307);
   response.headers.set("cache-control", "no-store");
   return response;
@@ -38,7 +38,9 @@ function redirectTo(request: NextRequest, path: string): NextResponse {
  *    only place that can tell them apart;
  *  - the API answer is only read: no Set-Cookie of the API is ever copied to the response.
  *
- * The session header is removed from every incoming request first, so a client cannot forge it.
+ * The session header is removed from every incoming request first and is signed with a key that only this server has
+ * a client cannot forge it, and a path or request that skips this function (a prefetch, an address
+ * the matcher excludes) has no valid header, so the layout asks the API itself. Nginx also drops it at the edge.
  */
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
@@ -58,7 +60,6 @@ export async function proxy(request: NextRequest) {
   const session = await fetchSession({
     cookie: request.headers.get("cookie"),
     requestId,
-    forwardedFor: request.headers.get("x-forwarded-for"),
     forwardedProto: request.headers.get("x-forwarded-proto"),
     forwardedHost: request.headers.get("x-forwarded-host"),
   });

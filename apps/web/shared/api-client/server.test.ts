@@ -7,7 +7,6 @@ import { fetchSession } from "./server";
 const forwarded = {
   cookie: "serviceflow_session=abc",
   requestId: "req-guard-1",
-  forwardedFor: "203.0.113.9",
   forwardedProto: "https",
   forwardedHost: "localhost:8443",
 };
@@ -41,7 +40,6 @@ describe("server side session read", () => {
     expect(init.headers).toMatchObject({
       Cookie: "serviceflow_session=abc",
       "X-Request-Id": "req-guard-1",
-      "X-Forwarded-For": "203.0.113.9",
       "X-Forwarded-Proto": "https",
       "X-Forwarded-Host": "localhost:8443",
       Accept: "application/json",

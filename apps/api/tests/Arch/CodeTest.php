@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\Finder\Finder;
 
-// ARQ-04, ARQ-05, ARQ-07, ARQ-08, ARQ-09 and the module dependency rules of ADR-0014, over the source code.
+// ARQ-04, ARQ-05 (scope escapes, raw SQL, named connections), ARQ-07, ARQ-08, ARQ-09 and the module dependency rules of ADR-0014, over the source code.
 
 arch('Tenancy (foundation) does not depend on Identity or Audit')
     ->expect('App\Modules\Tenancy')
@@ -63,14 +63,20 @@ test('ARQ-04: every model of a tenant table uses BelongsToTenant, none is unguar
     }
 });
 
+test('lazy loading throws outside production, and phpunit.xml runs the tests in random order', function (): void {
+    expect(Model::preventsLazyLoading())->toBeTrue()
+        ->and(file_get_contents(base_path('phpunit.xml')))->toContain('executionOrder="random"');
+});
+
 test('ARQ-05: scope escapes and raw SQL appear only in the listed classes', function (): void {
-    $patterns = '/withoutGlobalScopes?\(|DB::(table|select|selectOne|insert|update|delete|statement|unprepared)\(|User::query\(/';
+    $patterns = '/withoutGlobalScopes?\(|DB::(table|select|selectOne|insert|update|delete|statement|unprepared|connection)\(|User::query\(/';
 
     // file => why it may use them
     $allowed = [
         'Support/Database/Rls.php' => 'migration helper (DDL as sf_owner)',
         'Support/Health/ReadinessChecker.php' => 'select 1, no tenant data',
         'Modules/Tenancy/Actions/NextCounterValue.php' => 'the atomic counter statement (data-model.md 5.1)',
+        'Modules/Identity/Rbac/PermissionCatalog.php' => 'global permission catalog upsert, on the connection of the migration (sf_owner); the only place that names a connection',
         'Modules/Identity/Models/CompanyUser.php' => 'ofAccount(): login lists the links of one account (policy user_id branch)',
         'Modules/Identity/Actions/RegisterCompany.php' => 'User::query() creates the owner account (users is global)',
         'Modules/Identity/Actions/SignUpCompany.php' => 'User::query() reads the owner just created (users is global)',
@@ -107,6 +113,11 @@ test('ARQ-07: every queued class extends TenantAwareJob, or sits in the closed l
     }
 
     expect(class_exists(TenantAwareJob::class))->toBeTrue();
+});
+
+test('ARQ-07: the queue connection dispatches after the commit, so no job runs before its data exists', function (): void {
+    expect(config('queue.connections.redis.after_commit'))->toBeTrue()
+        ->and(config('queue.default'))->toBe('redis');
 });
 
 test('ARQ-08: every route is public by an explicit list, signed in by an explicit list, or has auth, tenant and permission middleware', function (): void {

@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerSession } from "@/shared/api-client/server";
+import { decodeSession } from "@/shared/session/server-constants";
 import { makeMe } from "@/test/fixtures";
 
 const fetchSession = vi.hoisted(() =>
@@ -42,13 +43,18 @@ const authenticated = (
 
 beforeEach(() => {
   fetchSession.mockReset();
+  vi.stubEnv("WEB_SESSION_SIGNING_KEY", "k".repeat(64));
+  vi.stubEnv(
+    "WEB_PUBLIC_ORIGINS",
+    "http://localhost:8088,https://localhost:8443",
+  );
 });
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
 describe("access guard (proxy.ts)", () => {
-  it("forwards the visitor's cookie, the request id and the address and scheme set by the edge to the API", async () => {
+  it("forwards the visitor's cookie, the request id and the scheme and host set by the edge to the API (no client address)", async () => {
     fetchSession.mockResolvedValue(authenticated());
 
     await proxy(
@@ -61,7 +67,6 @@ describe("access guard (proxy.ts)", () => {
     expect(fetchSession).toHaveBeenCalledExactlyOnceWith({
       cookie: "serviceflow_session=abc",
       requestId: "req-edge-1",
-      forwardedFor: "203.0.113.7",
       forwardedProto: "https",
       forwardedHost: "localhost:8443",
     });
@@ -129,10 +134,8 @@ describe("access guard (proxy.ts)", () => {
     expect(response.status).toBe(200);
     const passed = response.headers.get("x-middleware-request-x-sf-session");
     expect(passed).toBeTruthy();
-    const decoded = JSON.parse(
-      Buffer.from(passed as string, "base64url").toString("utf8"),
-    );
-    expect(decoded.me.membership.role_key).toBe("technician");
+    const decoded = decodeSession(passed as string);
+    expect(decoded?.me.membership.role_key).toBe("technician");
     expect(response.headers.get("x-middleware-request-x-sf-pathname")).toBe(
       "/my-work",
     );
@@ -167,16 +170,52 @@ describe("access guard (proxy.ts)", () => {
 
     fetchSession.mockResolvedValue(authenticated());
     const real = await proxy(request("/dashboard", { "x-sf-session": forged }));
-    const decoded = JSON.parse(
-      Buffer.from(
-        real.headers.get("x-middleware-request-x-sf-session") as string,
-        "base64url",
-      ).toString("utf8"),
+    const decoded = decodeSession(
+      real.headers.get("x-middleware-request-x-sf-session") as string,
     );
-    expect(decoded.me.user.name).toBe("Marta Oliveira");
+    expect(decoded?.me.user.name).toBe("Marta Oliveira");
 
     const pub = await proxy(request("/signup", { "x-sf-session": forged }));
     expect(pub.headers.get("x-middleware-request-x-sf-session")).toBeNull();
+  });
+
+  it("a redirect never takes its origin from the Host or X-Forwarded-Host sent by the client", async () => {
+    fetchSession.mockResolvedValue({
+      status: "anonymous",
+      reason: "unauthenticated",
+      requestId: null,
+    });
+
+    for (const [proto, host, expected] of [
+      ["http", "evil.example", "http://localhost:8088"],
+      ["https", "evil.example", "https://localhost:8443"],
+      ["http", "evil.example:8088", "http://localhost:8088"],
+      ["https", "localhost:8443", "https://localhost:8443"],
+    ]) {
+      const response = await proxy(
+        request("/dashboard", {
+          host: "evil.example",
+          "x-forwarded-proto": proto as string,
+          "x-forwarded-host": host as string,
+        }),
+      );
+      expect(response.headers.get("location")).toBe(
+        `${expected}/login?next=%2Fdashboard`,
+      );
+    }
+  });
+
+  it("without WEB_PUBLIC_ORIGINS the guard fails loudly instead of trusting the request", async () => {
+    vi.stubEnv("WEB_PUBLIC_ORIGINS", "");
+    fetchSession.mockResolvedValue({
+      status: "anonymous",
+      reason: "unauthenticated",
+      requestId: null,
+    });
+
+    await expect(proxy(request("/dashboard"))).rejects.toThrow(
+      /WEB_PUBLIC_ORIGINS/,
+    );
   });
 
   it("when the API cannot be reached it shows the unavailable page with 503, it does not send the user to the login", async () => {

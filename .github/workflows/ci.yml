@@ -1,0 +1,153 @@
+# CI of ServiceFlow. Every job calls the same make targets as `make ci` (see docs/development.md), which run inside
+# containers. Only fake development values from .env.example are used: there are no secrets in this workflow.
+# Actions are pinned by commit SHA with the version in a comment (majors checked on 2026-12-19).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Also run make verify-all (cookies in a real browser and the end to end flows)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A new push to a pull request cancels the older run; runs on main always finish
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: Docs (typography, links)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make check-docs
+
+  openapi:
+    name: OpenAPI (contract and examples)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make check-openapi
+
+  api:
+    name: API (Pint, Larastan, Pest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare .env (fake development values, containers run as the runner user)
+        run: |
+          cp .env.example .env
+          sed -i "s/^APP_UID=.*/APP_UID=$(id -u)/; s/^APP_GID=.*/APP_GID=$(id -g)/" .env
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/api/vendor
+          key: composer-${{ runner.os }}-${{ hashFiles('apps/api/composer.lock') }}
+      - name: Install Composer dependencies (skipped when the cache restored vendor, .env is order-only)
+        run: make apps/api/vendor/autoload.php
+      - name: Pint and Larastan
+        run: make lint-api
+      - name: Start PostgreSQL 18, Valkey and SeaweedFS (roles created by infra/postgres/init)
+        run: docker compose up -d --wait postgres valkey storage
+      - name: Migrate as sf_owner and prepare the bucket
+        run: |
+          make migrate
+          make storage-prepare
+      - name: Pest as sf_app
+        run: make test-api
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+
+  web:
+    name: Web (ESLint, Prettier, tsc, tokens, API types, Vitest, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare .env (fake development values, containers run as the runner user)
+        run: |
+          cp .env.example .env
+          sed -i "s/^APP_UID=.*/APP_UID=$(id -u)/; s/^APP_GID=.*/APP_GID=$(id -g)/" .env
+      - name: Cache npm dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/node_modules
+          key: npm-${{ runner.os }}-${{ hashFiles('apps/web/package-lock.json') }}
+      - name: Install npm dependencies (skipped when the cache restored node_modules)
+        run: make apps/web/node_modules/.bin/next
+      - name: ESLint, Prettier, tsc, tokens and generated API types
+        run: make lint-web
+      - name: Vitest
+        run: make test-web
+      - name: next build
+        run: make build-web
+
+  stack:
+    name: Stack (Compose, checks against the running services and the essential end to end flows)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare .env (fake development values, containers run as the runner user)
+        run: |
+          cp .env.example .env
+          sed -i "s/^APP_UID=.*/APP_UID=$(id -u)/; s/^APP_GID=.*/APP_GID=$(id -g)/" .env
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/api/vendor
+          key: composer-${{ runner.os }}-${{ hashFiles('apps/api/composer.lock') }}
+      - name: Cache npm dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/web/node_modules
+          key: npm-${{ runner.os }}-${{ hashFiles('apps/web/package-lock.json') }}
+      - name: Start the stack (build, migrate as sf_owner, bucket, proxy)
+        run: make up
+      - name: Enable local HTTPS (self signed certificate) and restart the proxy
+        run: |
+          make certs
+          make up
+      - name: Proofs against the real proxy
+        run: make verify-auth verify-ssr-guard verify-storage verify-delivery verify-queues check-log-redaction
+      # ADR-0007 item 9: the essential flows run on every pull request (login, logout, expired session and the
+      # `__Host-` cookie in a real Chromium over HTTPS); the full set stays in stack-full
+      - name: Essential end to end flows (real Chromium)
+        run: make test-e2e-essential
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+
+  stack-full:
+    name: Stack, full (manual, make verify-all)
+    if: github.event_name == 'workflow_dispatch' && inputs.full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare .env (fake development values, containers run as the runner user)
+        run: |
+          cp .env.example .env
+          sed -i "s/^APP_UID=.*/APP_UID=$(id -u)/; s/^APP_GID=.*/APP_GID=$(id -g)/" .env
+      - name: Start the stack with HTTPS
+        run: |
+          make up
+          make certs
+          make up
+      - name: Every proof, in order
+        run: make verify-all
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail=200

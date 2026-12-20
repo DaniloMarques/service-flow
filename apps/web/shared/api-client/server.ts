@@ -7,7 +7,8 @@ import type { Me } from "./types";
  * Server side access to the API, only for the access guard and the session bootstrap (ADR-0013 D-C).
  *
  * The Next.js server calls GET /auth/me through the internal listener of the proxy (API_INTERNAL_URL), not through the
- * browser, forwarding the visitor's cookie, `X-Request-Id` and the forwarded address and scheme that the edge proxy set.
+ * browser, forwarding the visitor's cookie, `X-Request-Id` and the forwarded scheme and host that the edge proxy set (the
+ * internal listener ignores any forwarded address: /auth/me is limited by user).
  * The response is read and discarded: **Set-Cookie of the API never goes back to the browser** (nothing here writes
  * cookies), because a server render cannot set them and the session rotation would be lost anyway.
  *
@@ -28,7 +29,6 @@ export type ServerSession =
 export type ForwardedRequest = {
   cookie: string | null;
   requestId: string;
-  forwardedFor?: string | null;
   forwardedProto?: string | null;
   forwardedHost?: string | null;
 };
@@ -54,7 +54,6 @@ export async function fetchSession(
     "X-Request-Id": input.requestId,
   };
   if (input.cookie) headers.Cookie = input.cookie;
-  if (input.forwardedFor) headers["X-Forwarded-For"] = input.forwardedFor;
   if (input.forwardedProto) headers["X-Forwarded-Proto"] = input.forwardedProto;
   if (input.forwardedHost) headers["X-Forwarded-Host"] = input.forwardedHost;
 

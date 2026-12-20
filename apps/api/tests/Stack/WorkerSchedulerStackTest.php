@@ -1,11 +1,15 @@
 <?php
 
 use Tests\Stack\Stack;
+use Tests\Stack\StackAccounts;
 
 // Proof against the running containers: the scheduler beats every minute, the worker consumes the job that beats for it,
 // GET /api/health/ready follows those marks, and the password reset e-mail travels API, queue, worker and Mailpit.
 
 pest()->group('queues');
+
+// Accounts registered through Stack::register() are deleted after each test, pass or fail
+afterEach(fn () => StackAccounts::forgetRegistered());
 
 function heartbeatKey(string $who): string
 {

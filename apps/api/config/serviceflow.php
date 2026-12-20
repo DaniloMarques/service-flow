@@ -84,7 +84,7 @@ return [
         // Presigned PUT lifetime (BR-SEC-03: 10 min). The internal GET handed to Nginx lives only long enough for the fetch.
         'put_ttl_seconds' => 600,
         'delivery_ttl_seconds' => 30,
-        // Internal Nginx location of the X-Accel-Redirect (infra/nginx/snippets/storage.conf)
+        // Internal Nginx location of the X-Accel-Redirect (infra/nginx/snippets/app.conf)
         'internal_location' => '/_storage',
     ],
 
