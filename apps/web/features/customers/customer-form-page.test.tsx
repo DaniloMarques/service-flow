@@ -43,7 +43,7 @@ function created(extra: Record<string, unknown> = {}) {
     primary_state: null,
     active_orders_count: 0,
     archived_at: null,
-    document_masked: "***.982.247-**",
+    document_masked: "***.***.247-**",
     has_document: true,
     internal_notes: null,
     contacts: [],
@@ -363,7 +363,7 @@ describe("editar cliente (SCR-16)", () => {
       await screen.findByRole("heading", { level: 1, name: "Editar cliente" }),
     ).toBeInTheDocument();
     await screen.findByDisplayValue("Marta Silva");
-    expect(screen.getByText("***.982.247-**")).toBeInTheDocument();
+    expect(screen.getByText("***.***.247-**")).toBeInTheDocument();
     expect(screen.queryByLabelText(/CPF \(opcional\)/)).toBeNull();
     expect(screen.getByRole("radio", { name: "Pessoa física" })).toBeDisabled();
     expect(

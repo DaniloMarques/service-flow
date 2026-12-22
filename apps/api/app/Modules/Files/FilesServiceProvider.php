@@ -37,13 +37,16 @@ class FilesServiceProvider extends ServiceProvider
             );
         });
 
-        // MVP binds the repository over work_order_attachments. Until then only the proof table exists.
+        // The proof table while the proof routes are on (the delivery proofs); otherwise the repository of the module that owns the table
         $this->app->bind(AttachmentRepository::class, function (): AttachmentRepository {
             if (self::pocAllowed((bool) config('serviceflow.files.poc_routes'), $this->app->environment())) {
                 return new PocAttachmentRepository;
             }
 
-            throw new LogicException('No attachment repository yet: work_order_attachments does not exist yet.');
+            /** @var AttachmentRepository $repository */
+            $repository = $this->app->make(AttachmentRepository::PRODUCTION);
+
+            return $repository;
         });
     }
 

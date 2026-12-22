@@ -40,7 +40,7 @@ test('AC-CUS-03-01: the detail shows only the mask to every role that reads it, 
 
     $response->assertStatus($status);
     if ($status === 200) {
-        $response->assertJsonPath('data.document_masked', '***.982.247-**')->assertJsonPath('data.has_document', true);
+        $response->assertJsonPath('data.document_masked', '***.***.247-**')->assertJsonPath('data.has_document', true);
         expect($response->getContent())->not->toContain(DOC_CPF_DIGITS)->not->toContain(DOC_CPF)->not->toContain('document_hash');
     }
     OpenApiContract::assertOperation($response, 'getCustomer', $status);
@@ -130,6 +130,8 @@ test('the search by document is exact, per company, validated, and the document 
 });
 
 test('US-SEC-12 (AC-SEC-12-01): the number is in no response of the API, no log line, no audit row, no idempotency key and no failed job', function (): void {
+    // many writes with a document in a row: this test is about what the answers and the log hold, not about the budget
+    config(['serviceflow.rate_limits.customer_search_per_user_per_minute' => 1000, 'serviceflow.rate_limits.customer_search_per_user_per_hour' => 1000]);
     $other = '123.456.789-09';
     $numbers = [DOC_CPF, DOC_CPF_DIGITS, $other, '12345678909'];
     $bodies = [];
@@ -180,4 +182,111 @@ test('a document is not searchable by the list: the trigram text holds name, tra
     expect($text)->toBe('maria souza   5511988887777')
         ->and($this->owner->get('/api/v1/customers?search=529982')->json('data'))->toBe([])
         ->and($this->owner->get('/api/v1/customers?search=982.247')->json('data'))->toBe([]);
+});
+
+test('the search by document has its own low limit per user (10 a minute, 60 an hour): 429 as a problem with Retry-After, a log of the excess without the document, other users unaffected', function (): void {
+    $dispatcher = SignedIn::as($this, $this->a, 'dispatcher');
+    $codes = [];
+    foreach (range(1, 13) as $i) {
+        $codes[] = $dispatcher->post('/api/v1/customers/search', ['document' => DOC_CPF])->getStatusCode();
+    }
+
+    // the first ten are answered, the others are refused; an invalid document counts as well
+    expect(array_slice($codes, 0, 10))->each->toBe(200)->and(array_slice($codes, 10))->each->toBe(429);
+    $limited = $dispatcher->post('/api/v1/customers/search', ['document' => '000.000.000-00']);
+    $limited->assertStatus(429)->assertHeader('Retry-After')->assertJsonPath('code', 'rate_limited')->assertJsonPath('status', 429);
+    expect((int) $limited->headers->get('Retry-After'))->toBeBetween(1, 60)->and($limited->json('retry_after_seconds'))->toBe((int) $limited->headers->get('Retry-After'));
+    OpenApiContract::assertOperation($limited, 'searchCustomersByDocument', 429);
+
+    // another user of the same company, and the owner of the other company, have their own count; the rest of the API of the limited user too
+    SignedIn::as($this, $this->a, 'administrator')->post('/api/v1/customers/search', ['document' => DOC_CPF])->assertOk();
+    $this->owner->post('/api/v1/customers/search', ['document' => DOC_CPF])->assertOk();
+    $dispatcher->get('/api/v1/customers')->assertOk();
+
+    // the log: who and where (ids), which limiter, and never the document nor the masked one
+    $log = (string) file_get_contents($this->stream);
+    $lines = array_values(array_filter(array_map(fn (string $line): array => json_decode($line, true), array_filter(explode("\n", $log))), fn (array $line): bool => $line['message'] === 'auth.rate_limited'));
+    expect($lines)->toHaveCount(4)
+        ->and($lines[0]['context'])->toMatchArray(['limiter' => 'customer-search', 'user_id' => (string) $this->a->members['dispatcher']->getKey(), 'company_id' => $this->a->id()])
+        ->and($log)->not->toContain(DOC_CPF)->not->toContain(DOC_CPF_DIGITS)->not->toContain('982.247');
+});
+
+test('the hourly window stops the slow guesser too: 60 an hour, whatever the pace', function (): void {
+    config(['serviceflow.rate_limits.customer_search_per_user_per_minute' => 100, 'serviceflow.rate_limits.customer_search_per_user_per_hour' => 8]);
+    $dispatcher = SignedIn::as($this, $this->a, 'dispatcher');
+
+    $codes = array_map(fn (int $i): int => $dispatcher->post('/api/v1/customers/search', ['document' => DOC_CPF])->getStatusCode(), range(1, 10));
+
+    expect(array_slice($codes, 0, 8))->each->toBe(200)->and(array_slice($codes, 8))->each->toBe(429);
+});
+
+test('with the limit the masked CPF (six unknown digits, a million candidates) is not recoverable in a useful time', function (): void {
+    // The mask shows `***.***.247-**`: 1,000,000 candidates remain (it was 1000 with the six digits of BR-CUS-09, found by the review in
+    // 126 requests and 45 seconds with the old limit). With 10 a minute and 60 an hour the same walk needs 1,000,000 / 60 hours at the
+    // worst, almost two years; here it is counted by the answers.
+    $dispatcher = SignedIn::as($this, $this->a, 'dispatcher');
+    $answered = 0;
+    foreach (range(0, 199) as $candidate) {
+        $answered += $dispatcher->post('/api/v1/customers/search', ['document' => sprintf('%03d.982.247-00', $candidate)])->getStatusCode() === 429 ? 0 : 1;
+    }
+
+    expect($answered)->toBe(10);
+});
+
+/** A valid CPF made from a number (the check digits are the modulus 11 of the Receita Federal). */
+function cpfFrom(int $n): string
+{
+    $base = str_pad((string) $n, 9, '0', STR_PAD_LEFT);
+    foreach ([9, 10] as $length) {
+        $sum = 0;
+        for ($i = 0; $i < $length; $i++) {
+            $sum += (int) $base[$i] * ($length + 1 - $i);
+        }
+        $base .= $sum % 11 < 2 ? 0 : 11 - ($sum % 11);
+    }
+
+    return $base;
+}
+
+test('the search, the creation and the update of a customer that carry a document share ONE budget of 10 a minute per user', function (): void {
+    $dispatcher = SignedIn::as($this, $this->a, 'dispatcher');
+    $mine = (string) $dispatcher->post('/api/v1/customers', ['type' => 'individual', 'name' => 'Cliente Descartável', 'phone' => '11977776666'])->json('data.id');
+    $create = fn (string $document) => $dispatcher->post('/api/v1/customers', ['type' => 'individual', 'name' => 'Candidato', 'phone' => '11977776666', 'document' => $document]);
+    $update = fn (string $document) => $dispatcher->patch("/api/v1/customers/$mine", ['document' => $document]);
+    $search = fn (string $document) => $dispatcher->post('/api/v1/customers/search', ['document' => $document]);
+
+    // the oracle: the candidate that is right answers 409 with the id of the customer, the others answer 200
+    $hit = $update(DOC_CPF);
+    $hit->assertStatus(409)->assertJsonPath('code', 'customer_document_duplicate')->assertJsonPath('existing_customer_id', $this->person);
+    $update(cpfFrom(1))->assertOk();
+    $update(cpfFrom(2))->assertOk();
+    // three uses of the budget so far: 3 more searches, then 3 creations, then one more update make ten
+    foreach ([cpfFrom(3), cpfFrom(4), cpfFrom(5)] as $document) {
+        $search($document)->assertOk();
+    }
+    foreach ([cpfFrom(6), cpfFrom(7), cpfFrom(8)] as $document) {
+        $create($document)->assertCreated();
+    }
+    $update(cpfFrom(9))->assertOk();
+
+    // the eleventh, on any of the three routes, is refused with the same problem, and the numbers that are invalid count too
+    foreach ([$search(cpfFrom(10)), $create(cpfFrom(11)), $update(cpfFrom(12)), $update('000.000.000-00'), $create('abc')] as $refused) {
+        $refused->assertStatus(429)->assertHeader('Retry-After')->assertJsonPath('code', 'rate_limited');
+    }
+    OpenApiContract::assertOperation($update(cpfFrom(13)), 'updateCustomer', 429);
+    OpenApiContract::assertOperation($create(cpfFrom(14)), 'createCustomer', 429);
+
+    // what carries no document is not counted: the same user still creates and edits customers
+    $dispatcher->post('/api/v1/customers', ['type' => 'individual', 'name' => 'Sem documento', 'phone' => '11977776666'])->assertCreated();
+    $dispatcher->patch("/api/v1/customers/$mine", ['name' => 'Outro nome'])->assertOk();
+    $dispatcher->patch("/api/v1/customers/$mine", ['document' => null])->assertOk();
+    $dispatcher->get("/api/v1/customers/$mine")->assertOk();
+
+    // the budget is per user: the Owner has his own, and a read by the list is never an oracle
+    $this->owner->patch("/api/v1/customers/$mine", ['document' => cpfFrom(15)])->assertOk();
+    // the excess is logged with who and where, never the number
+    $log = (string) file_get_contents($this->stream);
+    $lines = array_values(array_filter(array_map(fn (string $line): array => json_decode($line, true), array_filter(explode("\n", $log))), fn (array $line): bool => $line['message'] === 'auth.rate_limited'));
+    expect(count($lines))->toBeGreaterThanOrEqual(7)->and($lines[0]['context'])->toMatchArray(['limiter' => 'customer-search', 'company_id' => $this->a->id()])
+        ->and($log)->not->toContain(DOC_CPF_DIGITS)->not->toContain(cpfFrom(10))->not->toContain(cpfFrom(11));
 });

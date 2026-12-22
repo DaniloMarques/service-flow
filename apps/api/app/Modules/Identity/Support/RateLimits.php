@@ -52,6 +52,16 @@ final class RateLimits
         // Logo upload URL and confirmation (BR-SEC-02), on top of the general limit of the user
         RateLimiter::for('upload-url', fn (Request $request): Limit => Limit::perMinute(self::cfg('upload_url_per_user_per_minute'))->by('upload-url:user:'.($request->user()?->getAuthIdentifier() ?? $request->ip())));
 
+        // Search by document: two windows per user, evaluated once the tenant exists. An invalid document counts as well.
+        RateLimiter::for('customer-search', function (Request $request): array {
+            $user = (string) ($request->user()?->getAuthIdentifier() ?? $request->ip());
+
+            return [
+                Limit::perMinute(self::cfg('customer_search_per_user_per_minute'))->by('customer-search:minute:user:'.$user),
+                Limit::perHour(self::cfg('customer_search_per_user_per_hour'))->by('customer-search:hour:user:'.$user),
+            ];
+        });
+
         RateLimiter::for('invitation-send', fn (Request $request): Limit => Limit::perHour(self::cfg('invitation_send_per_company_per_hour'))->by('invite-send:company:'.app(TenantContext::class)->idOrNull()));
     }
 

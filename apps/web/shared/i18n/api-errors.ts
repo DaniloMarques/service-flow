@@ -23,6 +23,10 @@ const FIELD_MESSAGES: Record<string, string> = {
   primary_replacement_required: "Escolha outro contato como principal.",
   invalid_reference: "A referência escolhida não existe ou não pode ser usada.",
   duplicate: "Este valor está repetido.",
+  reference_inactive:
+    "Este item está inativo ou arquivado e não pode ser usado.",
+  date_in_past: "A data não pode estar mais de 5 minutos no passado.",
+  date_before_created: "O prazo não pode ser anterior à criação da ordem.",
 };
 
 export function fieldMessage(code: string, fallback: string): string {

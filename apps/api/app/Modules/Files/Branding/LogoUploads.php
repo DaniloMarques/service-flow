@@ -3,6 +3,7 @@
 namespace App\Modules\Files\Branding;
 
 use App\Modules\Files\Attachments\FileSignature;
+use App\Modules\Files\Storage\ObjectSeal;
 use App\Modules\Files\Storage\ObjectStore;
 use App\Modules\Files\Storage\StorageKey;
 use App\Modules\Tenancy\TenantContext;
@@ -29,6 +30,7 @@ final class LogoUploads
         private readonly ObjectStore $store,
         private readonly StorageKey $keys,
         private readonly TenantContext $tenant,
+        private readonly ObjectSeal $seal,
     ) {}
 
     /** @return array{upload_id: string, method: string, url: string, headers: array<string, string>, expires_at: \DateTimeImmutable, max_size_bytes: int} */
@@ -54,16 +56,18 @@ final class LogoUploads
         $key = $this->keys->branding($claim['o']);
         $this->keys->assertOwned($key);
 
-        $head = $this->store->head($key);
-        if ($head === null) {
+        // One read: the ETag that is kept is the one of the bytes that were checked
+        $object = $this->seal->inspect($key, FileSignature::PROBE_LENGTH);
+        if ($object === null) {
             throw $this->invalid();
         }
 
         $declared = FileSignature::normalize($claim['t']);
-        $matches = $head->size === $claim['s']
-            && $head->size <= self::MAX_BYTES
-            && FileSignature::normalize($head->contentType) === $declared
-            && FileSignature::detect($this->store->firstBytes($key, FileSignature::PROBE_LENGTH)) === $declared;
+        $matches = $object->size === $claim['s']
+            && $object->size <= self::MAX_BYTES
+            && $object->etag !== ''
+            && FileSignature::normalize($object->contentType) === $declared
+            && FileSignature::detect($object->bytes) === $declared;
 
         if (! $matches) {
             $this->store->delete($key);
@@ -71,7 +75,7 @@ final class LogoUploads
             throw $this->invalid();
         }
 
-        return new VerifiedLogo($key, $declared, $head->size);
+        return new VerifiedLogo($key, $declared, $object->size, $object->etag);
     }
 
     public function discard(string $key): void

@@ -32,10 +32,10 @@ final class PocAttachmentRepository implements AttachmentRepository
         return is_string($value) ? $value : null;
     }
 
-    public function markAvailable(string $id, int $verifiedSizeBytes): bool
+    public function markAvailable(string $id, int $verifiedSizeBytes, string $etag): bool
     {
         return DB::table(self::TABLE)->where('id', $id)->where('status', AttachmentRecord::PENDING)
-            ->update(['status' => AttachmentRecord::AVAILABLE, 'verified_size_bytes' => $verifiedSizeBytes]) === 1;
+            ->update(['status' => AttachmentRecord::AVAILABLE, 'verified_size_bytes' => $verifiedSizeBytes, 'verified_etag' => $etag]) === 1;
     }
 
     public function markRejected(string $id, RejectionReason $reason): bool
@@ -55,6 +55,7 @@ final class PocAttachmentRepository implements AttachmentRepository
             status: (string) $row->status,
             removed: $row->deleted_at !== null,
             originalFilename: $row->original_filename === null ? null : (string) $row->original_filename,
+            etag: $row->verified_etag === null ? null : (string) $row->verified_etag,
         );
     }
 }

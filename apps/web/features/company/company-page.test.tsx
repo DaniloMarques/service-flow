@@ -245,7 +245,7 @@ describe("logotipo (SCR-21)", () => {
         data: {
           upload_id: "x".repeat(40),
           method: "PUT",
-          url: "http://localhost:8334/serviceflow-private/companies/c/branding/o?X-Amz-Signature=sig",
+          url: "http://localhost:8334/serviceflow-private/companies/c/branding/o?signed=fake",
           headers: { "Content-Type": "image/png", "Content-Length": "2048" },
           expires_at: "2026-12-20T15:00:00Z",
           max_size_bytes: 10485760,
@@ -327,7 +327,7 @@ describe("logotipo (SCR-21)", () => {
         data: {
           upload_id: "x".repeat(40),
           method: "PUT",
-          url: "http://localhost:8334/serviceflow-private/companies/c/branding/o?X-Amz-Signature=sig",
+          url: "http://localhost:8334/serviceflow-private/companies/c/branding/o?signed=fake",
           headers: { "Content-Type": "image/png", "Content-Length": "2048" },
           expires_at: "2026-12-20T15:00:00Z",
           max_size_bytes: 10485760,

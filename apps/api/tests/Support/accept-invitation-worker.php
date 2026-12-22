@@ -28,6 +28,7 @@ while (microtime(true) < $job['start_at']) {
 }
 
 foreach ($job['tasks'] as $task) {
+    usleep((int) (($task['delay_ms'] ?? 0) * 1000));
     $request = Request::create('/api/v1/invitations/token/accept', 'POST', server: ['REMOTE_ADDR' => '203.0.113.50']);
     $request->setLaravelSession(new Store('test', new ArraySessionHandler(120)));
 

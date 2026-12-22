@@ -10,7 +10,7 @@ export async function launch() {
   });
 }
 
-const DEV_ONLY_REACT_TIMING = /^Failed to execute 'measure' on 'Performance': .* cannot have a negative time stamp\.$/;
+const DEV_ONLY_REACT_TIMING = /^Failed to execute 'measure' on 'Performance': 'CatchAllPage' cannot have a negative time stamp\.$/;
 
 /**
  * A fresh browser context (own cookies) with a collector of the problems a user would not see in the interface:
@@ -19,6 +19,7 @@ const DEV_ONLY_REACT_TIMING = /^Failed to execute 'measure' on 'Performance': .*
  * 19 in `next dev` throws from `performance.measure` ("'CatchAllPage' cannot have a negative time stamp") when an async server
  * component answers a 404. It comes from the performance track of the React dev tools, appears only in development, and shows on any
  * 404 with the current Chromium of the throwaway container (checked with the Owner and with the Technician); it is not a defect of a screen.
+ * The filter names the one component of the 404 route (`CatchAllPage`): the same exception from any other component is a real finding.
  */
 export async function newSession(browser, { viewport = { width: 1440, height: 900 }, javaScriptEnabled = true } = {}) {
   const context = await browser.newContext({ viewport, ignoreHTTPSErrors: true, javaScriptEnabled, locale: "pt-BR" });

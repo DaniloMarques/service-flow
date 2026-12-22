@@ -9,10 +9,15 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // The development server logs each request with its URL: pages whose path carries a one time token are not logged
   // (BR-SEC-04), nor is the login page that carries the way back in `?next=`, which holds the whole URL the user
-  // wanted, search term included. `next start` does not log requests at all.
+  // wanted, search term included, nor is any page that carries a search term: a person who types a phone, a
+  // document or a name in a search box has it in the address of the page. `next start` does not log requests at all.
   logging: {
     incomingRequests: {
-      ignore: [/\/(?:reset-password|invite|invitations)\//, /[?&]next=/],
+      ignore: [
+        /\/(?:reset-password|invite|invitations)\//,
+        /[?&]next=/,
+        /[?&](?:search|q|document)=/,
+      ],
     },
   },
   turbopack: {

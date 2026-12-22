@@ -66,8 +66,10 @@ test('ARQ-02: every foreign key between tenant tables is composite with company_
     // company_user x3 (roles, invited_by, deactivated_by), role_permissions, audit_log_client_data, idempotency_keys (company_user),
     // invitations x2 (roles, created_by), notifications (recipient), notification_attempts (notifications), customers (created_by),
     // the three parts of a customer (customer), the installation address of the equipment, company_user.customer_id,
-    // services (category), technicians (company_user), technician_specialties (technician)
-    expect($checked)->toBe(19);
+    // services (category), technicians (company_user), technician_specialties (technician),
+    // work_orders x9 (customer, address, contact, asset, service, technician, created_by, closed_by, cancelled_by), work_order_assignments x4
+    // (order, technician, assigned_by, unassigned_by), work_order_status_history x2 (order, actor), work_order_comments x2 (order, author), work_order_attachments x3 (order, uploaded_by, deleted_by), work_order_materials x2 (order, created_by)
+    expect($checked)->toBe(41);
 
     $uniques = DB::select(<<<'SQL'
         select t.relname as tbl, i.relname as idx,
@@ -78,7 +80,8 @@ test('ARQ-02: every foreign key between tenant tables is composite with company_
 
     // The one global unique of a tenant table: the public acceptance of an invitation finds the row by the hash of its token,
     // before any tenant is known (data-model.md 7.8).
-    $globalUniques = ['invitations_token_hash_unique'];
+    // The key of an attachment object (data-model.md 7.22): it begins with the id of the company, so it is unique across the bucket and no two companies can ever share one.
+    $globalUniques = ['invitations_token_hash_unique', 'work_order_attachments_storage_key_unique'];
 
     foreach ($uniques as $unique) {
         if (in_array($unique->tbl, $tenant, true) && ! in_array($unique->idx, $globalUniques, true)) {
@@ -110,11 +113,10 @@ test('global tables stay without RLS and the list matches data-model.md 4.2', fu
 
 test('only the tables of the finished packages exist: the rest of phases 4 to 7 is not created yet (data-model.md 4.1)', function (): void {
     // MVP tables created so far. A new table moves from $future to here.
-    $createdInPhase4 = ['idempotency_keys', 'invitations', 'notifications', 'notification_attempts', 'customers', 'customer_contacts', 'customer_addresses', 'customer_assets', 'service_categories', 'services', 'technicians', 'technician_specialties'];
+    $createdInPhase4 = ['idempotency_keys', 'invitations', 'notifications', 'notification_attempts', 'customers', 'customer_contacts', 'customer_addresses', 'customer_assets', 'service_categories', 'services', 'technicians', 'technician_specialties', 'work_orders', 'work_order_assignments', 'work_order_status_history', 'work_order_comments', 'work_order_attachments', 'work_order_materials'];
 
     $future = [
-        'work_orders', 'work_order_assignments', 'work_order_status_history', 'work_order_comments', 'work_order_attachments',
-        'work_order_materials', 'company_settings', 'teams', 'team_members', 'working_hours', 'availability_blocks', 'quotes',
+        'company_settings', 'teams', 'team_members', 'working_hours', 'availability_blocks', 'quotes',
         'quote_items', 'quote_approvals', 'payments', 'notification_preferences', 'customer_attachments', 'report_exports',
         'plans', 'subscriptions', 'subscription_events', 'webhook_endpoints', 'webhook_deliveries',
         // Not created by design: Redis holds cache, queue and sessions; remember-me tokens live in user_remember_tokens.

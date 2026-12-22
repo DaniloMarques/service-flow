@@ -3,19 +3,18 @@
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\CompanyUser;
 use App\Modules\Identity\Models\User;
-use App\Modules\Workforce\Contracts\TechnicianOrderGuard;
 use App\Modules\Workforce\Models\Technician;
-use App\Modules\Workforce\Support\NoTechnicianOrders;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Str;
 use Tests\Support\Browser;
+use Tests\Support\Flow;
 use Tests\Support\OpenApiContract;
+use Tests\Support\Orders;
 use Tests\Support\ResetValkey;
 use Tests\Support\SignedIn;
 use Tests\Support\Tenants;
 
 // US-TEC-03 (AC-TEC-03-01, 02), US-TEN-10 for the technician (the same action as on the user), BR-TEC-03 and BR-USR-06: deactivating,
-// reactivating and archiving a profile, the 409 with the list of orders (through the port), the sessions
+// reactivating and archiving a profile, the 409 with the list of real orders, the sessions
 // that end, the coherence with `POST /users/{id}/deactivate`, and the audit.
 
 uses(DatabaseTransactions::class);
@@ -31,25 +30,6 @@ beforeEach(function (): void {
     $this->profile = (string) $this->owner->post('/api/v1/technicians', ['user_id' => (string) $this->tec1->getKey(), 'phone' => '11977776666', 'specialties' => ['Split']])->json('data.id');
 });
 
-/** A port that says the technician has the given orders (what the orders will answer from `work_orders`). */
-function tecOrders(string $technicianId, array $orders): void
-{
-    app()->instance(TechnicianOrderGuard::class, new class($technicianId, $orders) implements TechnicianOrderGuard
-    {
-        public function __construct(private string $id, private array $orders) {}
-
-        public function blocking(string $technicianId): array
-        {
-            return $technicianId === $this->id ? ['orders' => $this->orders, 'total' => count($this->orders)] : ['orders' => [], 'total' => 0];
-        }
-
-        public function activeCounts(array $technicianIds): array
-        {
-            return in_array($this->id, $technicianIds, true) ? [$this->id => count($this->orders)] : [];
-        }
-    });
-}
-
 function tecLink(object $test, User $user): CompanyUser
 {
     return $test->a->run(fn () => CompanyUser::query()->where('user_id', $user->getKey())->sole());
@@ -58,13 +38,13 @@ function tecLink(object $test, User $user): CompanyUser
 test('AC-TEC-03-01: with an active order the deactivation is a 409 with the list; after the orders are gone it is a 200 and the technician loses the login', function (): void {
     $browser = new Browser($this);
     $browser->login($this->tec1->email, SignedIn::MEMBER_PASSWORD)->assertOk();
-    $orders = [['id' => (string) Str::uuid7(), 'number' => 'OS-2026-000123', 'status' => 'scheduled']];
-    tecOrders($this->profile, $orders);
+    [$orderId] = Orders::assignedTo($this->a, $this->profile);
 
     $blocked = $this->owner->post("/api/v1/technicians/{$this->profile}/deactivate");
 
     $blocked->assertStatus(409)->assertJsonPath('code', 'technician_has_active_orders')->assertJsonPath('blocking_orders_total', 1)
-        ->assertJsonPath('blocking_orders.0.number', 'OS-2026-000123')->assertJsonPath('blocking_orders.0.status', 'scheduled');
+        ->assertJsonPath('blocking_orders.0.id', $orderId)->assertJsonPath('blocking_orders.0.status', 'scheduled');
+    expect($blocked->json('blocking_orders.0.number'))->toMatch('/^OS-\d{4}-\d{6}$/');
     OpenApiContract::assertOperation($blocked, 'deactivateTechnician', 409);
     $browser->get('/api/v1/auth/me')->assertOk();
     $this->a->run(fn () => expect(Technician::query()->whereKey($this->profile)->value('is_active'))->toBeTrue());
@@ -74,7 +54,7 @@ test('AC-TEC-03-01: with an active order the deactivation is a 409 with the list
     $this->owner->post("/api/v1/technicians/{$this->profile}/archive")->assertStatus(409)->assertJsonPath('blocking_orders_total', 1);
     $this->owner->post("/api/v1/users/{$this->tec1->getKey()}/deactivate")->assertStatus(409)->assertJsonPath('code', 'technician_has_active_orders');
 
-    app()->instance(TechnicianOrderGuard::class, new NoTechnicianOrders);
+    Flow::end($this->a);
     $ok = $this->owner->post("/api/v1/technicians/{$this->profile}/deactivate");
     $ok->assertOk()->assertJsonPath('data.is_active', false)->assertJsonPath('data.archived_at', null);
     OpenApiContract::assertOperation($ok, 'deactivateTechnician');
@@ -140,10 +120,10 @@ test('coherence with the user: deactivating the user deactivates the profile, re
 
 test('the role of a technician cannot leave Technician with active orders (409); without them the profile is deactivated with the role change', function (): void {
     $userId = (string) $this->tec1->getKey();
-    tecOrders($this->profile, [['id' => (string) Str::uuid7(), 'number' => 'OS-2026-000200', 'status' => 'waiting']]);
+    Orders::assignedTo($this->a, $this->profile, 1, 'waiting');
     $this->owner->put("/api/v1/users/$userId/role", ['role_key' => 'dispatcher'])->assertStatus(409)->assertJsonPath('code', 'technician_has_active_orders');
 
-    app()->instance(TechnicianOrderGuard::class, new NoTechnicianOrders);
+    Flow::end($this->a);
     $this->owner->put("/api/v1/users/$userId/role", ['role_key' => 'dispatcher'])->assertOk();
 
     $this->a->run(fn () => expect(Technician::query()->whereKey($this->profile)->value('is_active'))->toBeFalse());

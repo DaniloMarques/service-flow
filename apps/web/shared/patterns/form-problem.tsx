@@ -60,6 +60,13 @@ export function toProblem(error: unknown): Problem {
         title: m.catalog.categoryBlockedTitle,
         body: m.catalog.categoryBlockedBody,
       };
+    // The user of the profile is not a technician any more: the person can act on it, so it has its own sentence
+    if (error.code === "technician_role_mismatch")
+      return {
+        kind: "custom",
+        title: m.workforce.roleMismatchTitle,
+        body: m.workforce.roleMismatchBody,
+      };
     if (error.kind === "conflict") return { kind: "conflict" };
     return { kind: "unexpected", requestId: error.requestId };
   }

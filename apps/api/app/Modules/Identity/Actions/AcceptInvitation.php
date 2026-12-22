@@ -7,6 +7,7 @@ use App\Modules\Identity\Auth\AccountDirectory;
 use App\Modules\Identity\Auth\AuthEvents;
 use App\Modules\Identity\Auth\LoginThrottle;
 use App\Modules\Identity\Auth\SessionManager;
+use App\Modules\Identity\Contracts\TechnicianLifecycle;
 use App\Modules\Identity\Invitations\FoundInvitation;
 use App\Modules\Identity\Invitations\InvitationLookup;
 use App\Modules\Identity\Models\CompanyUser;
@@ -45,6 +46,7 @@ final class AcceptInvitation
         private readonly RecordAuditEvent $audit,
         private readonly CancelOpenNotifications $cancel,
         private readonly AuthEvents $events,
+        private readonly TechnicianLifecycle $technicians,
     ) {}
 
     public function handle(Request $request, string $token, ?string $name, string $password): User
@@ -141,7 +143,8 @@ final class AcceptInvitation
             throw new ProblemException('invitation_account_conflict');
         }
 
-        $own = CompanyUser::query()->where('user_id', $user->getKey())->first();
+        // The link is read under its lock, the first of the order link, then profile: what is read here is what is changed below
+        $own = CompanyUser::query()->where('user_id', $user->getKey())->lockForUpdate()->first();
 
         if ($own === null) {
             CompanyUser::query()->create(['user_id' => $user->getKey(), 'role_key' => $invitation->role_key, 'invited_by' => $invitation->created_by]);
@@ -156,6 +159,9 @@ final class AcceptInvitation
                 'deactivated_by' => null,
                 'invited_by' => $invitation->created_by,
             ]);
+
+            // A former technician invited as a technician again gets the profile back; for any other role it stays inactive
+            $this->technicians->reactivateProfile((string) $user->getKey());
         }
     }
 }

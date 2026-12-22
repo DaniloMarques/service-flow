@@ -68,15 +68,6 @@ describe("the menu by role", () => {
 describe("destinations without a screen yet render a placeholder for the right roles only", () => {
   it.each([
     ["/work-orders", ["owner", "administrator", "dispatcher"]],
-    ["/work-orders/new", ["owner", "administrator", "dispatcher"]],
-    [
-      "/work-orders/0193a5c2-7b1e-7001-9a1b-000000000001",
-      ["owner", "administrator", "dispatcher", "technician"],
-    ],
-    [
-      "/work-orders/0193a5c2-7b1e-7001-9a1b-000000000001/edit",
-      ["owner", "administrator", "dispatcher"],
-    ],
     ["/customers", ["owner", "administrator", "dispatcher"]],
     ["/technicians", ["owner", "administrator", "dispatcher"]],
     ["/settings/users", ["owner", "administrator"]],
@@ -84,13 +75,6 @@ describe("destinations without a screen yet render a placeholder for the right r
     ["/my-work", ["technician"]],
   ])("%s", (path, roles) => {
     expect(findPlaceholder(path)?.roles).toEqual(roles);
-  });
-
-  it("/work-orders/new is not taken for an order id, and the titles are written", () => {
-    expect(findPlaceholder("/work-orders/new")?.title).toBe("Nova ordem");
-    expect(findPlaceholder("/work-orders/abc/edit")?.title).toBe(
-      "Editar ordem",
-    );
   });
 
   it("anything else is not a destination (it becomes the 404 screen)", () => {
@@ -106,6 +90,10 @@ describe("destinations without a screen yet render a placeholder for the right r
       "/customers/abc/edit",
       // the technician profile exists: a page, no longer a placeholder
       "/technicians/abc",
+      // the work order screens exist: pages, no longer placeholders
+      "/work-orders/new",
+      "/work-orders/0193a5c2-7b1e-7001-9a1b-000000000001",
+      "/work-orders/0193a5c2-7b1e-7001-9a1b-000000000001/edit",
       "/schedule",
     ]) {
       expect(findPlaceholder(path), path).toBeNull();

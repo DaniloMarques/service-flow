@@ -23,3 +23,6 @@ Schedule::command('idempotency:prune')->hourly()->onOneServer()->withoutOverlapp
 
 // Invitations expired or accepted more than 30 days ago (BR-USR-05): daily, by a function that sees every company.
 Schedule::command('invitations:prune')->daily()->onOneServer()->withoutOverlapping();
+
+// Attachments never confirmed, removed, stuck in verification or without a row (BR-WO-42): hourly, one job per company on the `files` queue.
+Schedule::command('attachments:cleanup')->hourly()->onOneServer()->withoutOverlapping();

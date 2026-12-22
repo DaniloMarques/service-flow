@@ -60,13 +60,16 @@ final readonly class DocumentNumber
         return $document;
     }
 
-    /** `***.456.789-**` for a CPF and `**.***.678/0001-**` for a CNPJ (BR-CUS-09): the check digits and the start stay hidden. */
+    /**
+     * `***.***.789-**` for a CPF and `**.***.678/0001-**` for a CNPJ: the check digits and the start stay hidden. The CPF shows only the last
+     * three digits of its base (the six digits of BR-CUS-09 left 1000 candidates; three leave a million).
+     */
     public function masked(): string
     {
         $v = $this->value;
 
         return $this->kind === self::CPF
-            ? '***.'.substr($v, 3, 3).'.'.substr($v, 6, 3).'-**'
+            ? '***.***.'.substr($v, 6, 3).'-**'
             : '**.***.'.substr($v, 5, 3).'/'.substr($v, 8, 4).'-**';
     }
 

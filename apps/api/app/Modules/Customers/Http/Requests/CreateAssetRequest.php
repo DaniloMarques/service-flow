@@ -16,7 +16,8 @@ class CreateAssetRequest extends ApiRequest
             'model' => ['nullable', 'string', 'max:100'],
             'serial_number' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:2000'],
-            'installed_on' => ['nullable', 'date_format:Y-m-d'],
+            // A date PostgreSQL can keep, and one a unit can have been installed on: not year 0
+            'installed_on' => ['bail', 'nullable', 'string', 'date_format:Y-m-d', 'after_or_equal:1900-01-01', 'before_or_equal:2100-12-31'],
             'installation_address_id' => ['nullable', 'uuid'],
         ];
     }

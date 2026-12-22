@@ -49,7 +49,37 @@ final class ObjectStore
             throw $e;
         }
 
-        return new ObjectHead((int) $result['ContentLength'], (string) ($result['ContentType'] ?? ''));
+        return new ObjectHead((int) $result['ContentLength'], (string) ($result['ContentType'] ?? ''), trim((string) ($result['ETag'] ?? ''), '"'));
+    }
+
+    /**
+     * The first bytes of the object together with its ETag, total size and content type, all from the SAME response (a ranged GET):
+     * a `HEAD` and a `GET` are two requests, and the object can be written again between them. Null when it does not exist.
+     */
+    public function probe(string $key, int $length): ?ObjectProbe
+    {
+        try {
+            $result = $this->client->getObject([
+                'Bucket' => $this->bucket,
+                'Key' => $key,
+                'Range' => 'bytes=0-'.max(0, $length - 1),
+            ]);
+        } catch (AwsException $e) {
+            if ($this->isMissing($e)) {
+                return null;
+            }
+            // An object of zero bytes has no range to give: it is there, and it is empty
+            if ($e->getAwsErrorCode() === 'InvalidRange') {
+                return new ObjectProbe('', '', 0, '');
+            }
+            throw $e;
+        }
+
+        $bytes = (string) $result['Body'];
+        // `Content-Range: bytes 0-15/2048` says the total; without it the whole object came back
+        $size = preg_match('#/(\d+)$#', (string) ($result['ContentRange'] ?? ''), $m) === 1 ? (int) $m[1] : strlen($bytes);
+
+        return new ObjectProbe($bytes, trim((string) ($result['ETag'] ?? ''), '"'), $size, (string) ($result['ContentType'] ?? ''));
     }
 
     /** The first bytes of the object (Range request), empty when it does not exist. */
@@ -75,6 +105,38 @@ final class ObjectStore
     public function delete(string $key): void
     {
         $this->client->deleteObject(['Bucket' => $this->bucket, 'Key' => $key]);
+    }
+
+    /**
+     * The objects under a prefix with the instant they were last written, in the order of the engine (the cleanup of the orphans, BR-WO-42). Keys
+     * come from the bucket itself, so the caller still has to ask `StorageKey` whether they are under its company before it deletes any.
+     *
+     * @return \Generator<int, array{key: string, modified: \DateTimeImmutable}>
+     */
+    public function objectsUnder(string $prefix): \Generator
+    {
+        foreach ($this->client->getPaginator('ListObjectsV2', ['Bucket' => $this->bucket, 'Prefix' => $prefix]) as $page) {
+            foreach ($page['Contents'] ?? [] as $object) {
+                yield ['key' => (string) $object['Key'], 'modified' => \DateTimeImmutable::createFromInterface($object['LastModified'])];
+            }
+        }
+    }
+
+    /**
+     * The names one level below a prefix ("directories"), for example the company ids under the root of the keys (StorageKey::ROOT).
+     *
+     * @return list<string>
+     */
+    public function foldersUnder(string $prefix): array
+    {
+        $folders = [];
+        foreach ($this->client->getPaginator('ListObjectsV2', ['Bucket' => $this->bucket, 'Prefix' => $prefix, 'Delimiter' => '/']) as $page) {
+            foreach ($page['CommonPrefixes'] ?? [] as $common) {
+                $folders[] = trim(substr((string) $common['Prefix'], strlen($prefix)), '/');
+            }
+        }
+
+        return $folders;
     }
 
     public function bucket(): string

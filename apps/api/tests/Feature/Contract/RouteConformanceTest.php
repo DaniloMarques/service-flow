@@ -156,7 +156,18 @@ test('security: public operations have no `auth`, the others have `auth` and `te
                 $problems[] = "$label: the contract asks for [$declared], the route has [".implode(',', $permissionMiddleware).']';
             }
         }
-        // "a | b" and per-action permissions are decided inside the action: the route carries no single permission.
+        // "a | b" and per-action permissions are decided by the Policy of the order, after the 404: the route carries `permission-any` with every
+        // permission the contract names for the operation, so it keeps out whoever holds none of them and never names one that is not in the contract
+        elseif (str_contains($declared, '|') || str_starts_with($declared, 'por action')) {
+            $named = array_values(array_unique(array_map(fn (string $m): string => $m, array_filter(explode(' ', str_replace(['|', ':', ','], ' ', $declared)), fn (string $word): bool => preg_match('/^[a-z_]+\.[a-z_]+$/', $word) === 1))));
+            $anyMiddleware = array_values(array_filter($middleware, fn (string $m): bool => str_starts_with($m, 'permission-any:')));
+            $carried = $anyMiddleware === [] ? [] : explode(',', substr($anyMiddleware[0], strlen('permission-any:')));
+            sort($named);
+            sort($carried);
+            if ($carried !== $named) {
+                $problems[] = "$label: the contract names [".implode(',', $named).'], the route carries ['.implode(',', $carried).']';
+            }
+        }
     }
 
     expect($problems)->toBe([]);

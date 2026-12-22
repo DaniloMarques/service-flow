@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ForbiddenPage } from "@/features/shell";
+import { CustomerOrdersCard } from "@/features/work-orders";
 import { ApiError } from "@/shared/api-client";
 import { m } from "@/shared/i18n";
 import { formatPhone } from "@/shared/lib/format";
@@ -90,7 +91,7 @@ function Field({
   return (
     <div className="flex flex-col gap-0.5">
       <dt className="type-body-sm text-text-secondary">{label}</dt>
-      <dd className="type-body-md">{children}</dd>
+      <dd className="type-body-md [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
 }
@@ -359,9 +360,9 @@ function CustomerDetail({ customer }: { customer: CustomerDetail }) {
                 {customer.contacts.map((contact) => (
                   <li
                     key={contact.id}
-                    className="flex items-start justify-between gap-3 py-3 first:pt-0"
+                    className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 py-3 first:pt-0"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1 basis-48 [overflow-wrap:anywhere]">
                       <p className="type-label">{contact.name}</p>
                       <p className="type-body-sm text-text-secondary">
                         {[
@@ -430,9 +431,9 @@ function CustomerDetail({ customer }: { customer: CustomerDetail }) {
                 {customer.addresses.map((address) => (
                   <li
                     key={address.id}
-                    className="flex items-start justify-between gap-3 py-3 first:pt-0"
+                    className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 py-3 first:pt-0"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1 basis-48 [overflow-wrap:anywhere]">
                       <p className="type-label">
                         {address.label}
                         {address.is_primary ? ` · ${m.customers.primary}` : ""}
@@ -494,9 +495,9 @@ function CustomerDetail({ customer }: { customer: CustomerDetail }) {
                 {customer.assets.map((asset) => (
                   <li
                     key={asset.id}
-                    className="flex items-start justify-between gap-3 py-3 first:pt-0"
+                    className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 py-3 first:pt-0"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1 basis-48 [overflow-wrap:anywhere]">
                       <p className="type-label">{asset.asset_type}</p>
                       <p className="type-body-sm text-text-secondary">
                         {[
@@ -545,16 +546,7 @@ function CustomerDetail({ customer }: { customer: CustomerDetail }) {
             )}
           </Section>
 
-          <Section title={m.customers.orders}>
-            <div className="py-4 text-center">
-              <h3 className="type-heading-sm">
-                {m.customers.ordersEmptyTitle}
-              </h3>
-              <p className="mx-auto mt-1 max-w-prose type-body-md text-text-secondary">
-                {m.customers.ordersEmptyBody}
-              </p>
-            </div>
-          </Section>
+          <CustomerOrdersCard customerId={customer.id} />
         </div>
 
         <div className="flex flex-col gap-4 max-lg:order-1">
@@ -721,7 +713,7 @@ function CustomerLoader({ id }: { id: string }) {
   return <CustomerDetail customer={query.data} />;
 }
 
-/** SCR-15 (US-CUS-03, 05 to 09): the customer with contacts, addresses, equipment and the (still empty) history of orders. */
+/** SCR-15 (US-CUS-03, 05 to 09): the customer with contacts, addresses, equipment and the history of orders. */
 export function CustomerDetailPage({ id }: { id: string }) {
   const { can } = useSession();
   return can("customers.view") ? <CustomerLoader id={id} /> : <ForbiddenPage />;

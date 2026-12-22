@@ -3,6 +3,7 @@
 namespace App\Modules\Identity\Http\Middleware;
 
 use App\Modules\Identity\Auth\AuthEvents;
+use App\Modules\Tenancy\TenantContext;
 use App\Support\Http\Problem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,7 @@ use Illuminate\Support\Facades\RateLimiter;
  */
 final class RateLimitGate
 {
-    public function __construct(private readonly AuthEvents $events) {}
+    public function __construct(private readonly AuthEvents $events, private readonly TenantContext $tenant) {}
 
     /**
      * @param  list<string>  $limiters
@@ -40,7 +41,9 @@ final class RateLimitGate
 
         if ($blockedBy !== null) {
             $retryAfter = max(1, $retryAfter);
-            $this->events->log('auth.rate_limited', $request, null, null, ['limiter' => $blockedBy, 'retry_after' => $retryAfter]);
+            // Who and where, never what was asked: the user and the company are ids, and the body or the query are never logged
+            $user = $request->user()?->getAuthIdentifier();
+            $this->events->log('auth.rate_limited', $request, $user === null ? null : (string) $user, $this->tenant->idOrNull(), ['limiter' => $blockedBy, 'retry_after' => $retryAfter]);
 
             return Problem::for($request, 'rate_limited', ['retry_after_seconds' => $retryAfter], ['Retry-After' => (string) $retryAfter]);
         }

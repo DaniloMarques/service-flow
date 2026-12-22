@@ -2,6 +2,7 @@
 
 namespace App\Support\Http\Listing;
 
+use App\Support\Http\RejectsUnsafeText;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -11,6 +12,8 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 abstract class CursorRequest extends FormRequest
 {
+    use RejectsUnsafeText;
+
     public const DEFAULT_LIMIT = 25;
 
     public const MAX_LIMIT = 100;

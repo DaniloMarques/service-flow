@@ -18,6 +18,8 @@ final class OpenApiContract
 {
     private static ?array $document = null;
 
+    private static ?array $closed = null;
+
     public static function available(): bool
     {
         return is_file(self::path());
@@ -96,7 +98,7 @@ final class OpenApiContract
     public static function assertResponse(TestResponse $response, string $method, string $path, ?int $status = null): void
     {
         $status ??= $response->getStatusCode();
-        $operation = self::document()['paths'][$path][strtolower($method)] ?? throw new RuntimeException("Operation $method $path is not in the contract.");
+        $operation = self::closedDocument()['paths'][$path][strtolower($method)] ?? throw new RuntimeException("Operation $method $path is not in the contract.");
         $declared = $operation['responses'][(string) $status] ?? throw new RuntimeException("Status $status is not declared for $method $path.");
         $declared = self::resolveRef($declared);
 
@@ -154,8 +156,7 @@ final class OpenApiContract
     /** Validates a JSON string against a schema node of the document (inline or `$ref`). */
     public static function assertSchema(string $json, array $schema, string $label): void
     {
-        $document = self::document();
-        $root = json_decode(json_encode($document), false);
+        $root = json_decode(json_encode(self::closedDocument()), false);
         $validator = new Validator;
         $validator->resolver()->registerRaw($root, 'urn:serviceflow:openapi');
         // Every `$ref` of the node (also the ones inside anyOf, oneOf and allOf) points into the registered document
@@ -175,12 +176,138 @@ final class OpenApiContract
         return self::$document ??= Yaml::parseFile(self::path());
     }
 
+    /**
+     * The document as the responses are checked: an object schema that lists `properties` and says nothing about the others is
+     * CLOSED, so a field the contract does not declare is a failure (before, only the 48 schemas that wrote
+     * `additionalProperties: false` were, and a `company_id` slipped into a response unseen). A schema that says
+     * `additionalProperties` (true, or a map of values) or `unevaluatedProperties` keeps what it says. A schema that composes
+     * others with `allOf` is closed with `unevaluatedProperties`, which sees through the composition; a schema that is a member of
+     * a composition stays open on its own, because it only knows part of the object.
+     *
+     * @return array<string, mixed>
+     */
+    public static function closedDocument(): array
+    {
+        return self::$closed ??= self::buildClosedDocument();
+    }
+
+    /** @return array<string, mixed> */
+    private static function buildClosedDocument(): array
+    {
+        $document = self::document();
+        $members = self::compositionMembers($document);
+
+        foreach ($document['components']['schemas'] ?? [] as $name => $schema) {
+            $document['components']['schemas'][$name] = self::closeSchema($schema, in_array($name, $members, true));
+        }
+        $document['components']['responses'] = array_map(fn (array $response): array => self::closeResponse($response), $document['components']['responses'] ?? []);
+        foreach ($document['paths'] ?? [] as $path => $item) {
+            foreach (['get', 'post', 'put', 'patch', 'delete'] as $method) {
+                foreach ($item[$method]['responses'] ?? [] as $status => $response) {
+                    $document['paths'][$path][$method]['responses'][$status] = self::closeResponse($response);
+                }
+            }
+        }
+
+        return $document;
+    }
+
+    /**
+     * @param  array<string, mixed>  $response
+     * @return array<string, mixed>
+     */
+    private static function closeResponse(array $response): array
+    {
+        foreach ($response['content'] ?? [] as $type => $media) {
+            if (isset($media['schema']) && is_array($media['schema'])) {
+                $response['content'][$type]['schema'] = self::closeSchema($media['schema'], false);
+            }
+        }
+
+        return $response;
+    }
+
+    /**
+     * @param  array<string, mixed>  $document
+     * @return list<string> the names of the component schemas that an allOf, anyOf, oneOf or the `then` of a condition uses
+     */
+    private static function compositionMembers(array $document): array
+    {
+        $names = [];
+        $visit = function (mixed $node) use (&$visit, &$names): void {
+            if (! is_array($node)) {
+                return;
+            }
+            $refs = [];
+            foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+                foreach ((array) ($node[$keyword] ?? []) as $member) {
+                    $refs[] = $member['$ref'] ?? null;
+                    $refs[] = $member['then']['$ref'] ?? null;
+                }
+            }
+            foreach ($refs as $ref) {
+                if (is_string($ref) && str_starts_with($ref, '#/components/schemas/')) {
+                    $names[] = substr($ref, strlen('#/components/schemas/'));
+                }
+            }
+            foreach ($node as $key => $child) {
+                if (! in_array($key, ['example', 'examples'], true)) {
+                    $visit($child);
+                }
+            }
+        };
+        $visit($document);
+
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     * @return array<string, mixed>
+     */
+    private static function closeSchema(array $schema, bool $isMember): array
+    {
+        foreach (['properties', 'patternProperties'] as $map) {
+            foreach ($schema[$map] ?? [] as $name => $child) {
+                $schema[$map][$name] = is_array($child) ? self::closeSchema($child, false) : $child;
+            }
+        }
+        foreach (['items', 'additionalProperties', 'unevaluatedProperties'] as $keyword) {
+            if (isset($schema[$keyword]) && is_array($schema[$keyword])) {
+                $schema[$keyword] = self::closeSchema($schema[$keyword], false);
+            }
+        }
+        // A condition and its branches describe a part of the object, like the members of a composition: they are never closed on their own
+        foreach (['not', 'contains', 'if', 'then', 'else'] as $keyword) {
+            if (isset($schema[$keyword]) && is_array($schema[$keyword])) {
+                $schema[$keyword] = self::closeSchema($schema[$keyword], true);
+            }
+        }
+        foreach (['allOf', 'anyOf', 'oneOf'] as $keyword) {
+            foreach ($schema[$keyword] ?? [] as $index => $member) {
+                $schema[$keyword][$index] = is_array($member) ? self::closeSchema($member, true) : $member;
+            }
+        }
+
+        $says = array_key_exists('additionalProperties', $schema) || array_key_exists('unevaluatedProperties', $schema);
+        if ($isMember || $says || isset($schema['anyOf']) || isset($schema['oneOf'])) {
+            return $schema;
+        }
+        if (isset($schema['allOf'])) {
+            $schema['unevaluatedProperties'] = false;
+        } elseif (isset($schema['properties']) && ($schema['type'] ?? 'object') === 'object') {
+            $schema['additionalProperties'] = false;
+        }
+
+        return $schema;
+    }
+
     /** @param  array<string, mixed>  $node */
     private static function resolveRef(array $node): array
     {
         while (isset($node['$ref'])) {
             $pointer = array_filter(explode('/', ltrim((string) $node['$ref'], '#')), fn (string $part): bool => $part !== '');
-            $target = self::document();
+            $target = self::closedDocument();
             foreach ($pointer as $part) {
                 $target = $target[$part];
             }

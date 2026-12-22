@@ -52,7 +52,10 @@ export function PageHeader({
             <ChevronLeft className="size-5" aria-hidden="true" />
           </Link>
         ) : null}
-        <h1 tabIndex={-1} className="type-heading-lg outline-none">
+        <h1
+          tabIndex={-1}
+          className="type-heading-lg [overflow-wrap:anywhere] outline-none"
+        >
           {title}
         </h1>
         {badges ? (
@@ -60,7 +63,7 @@ export function PageHeader({
         ) : null}
       </div>
       {children ? (
-        <div className="flex items-center gap-2">{children}</div>
+        <div className="flex flex-wrap items-center gap-2">{children}</div>
       ) : null}
     </div>
   );

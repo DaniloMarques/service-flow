@@ -25,7 +25,7 @@ function ReadOnly({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col gap-1">
       <dt className="type-label">{label}</dt>
-      <dd className="type-body-md">{value}</dd>
+      <dd className="type-body-md [overflow-wrap:anywhere]">{value}</dd>
     </div>
   );
 }

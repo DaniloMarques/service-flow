@@ -122,10 +122,30 @@ function detail(extra: Record<string, unknown> = {}) {
 }
 
 const GET = "GET /api/v1/customers/c1";
+const ORDERS = "GET /api/v1/customers/c1/work-orders";
+
+/** mockApi with the history of orders of the customer (SCR-15 reads it): empty unless the test says otherwise. */
+function mockCustomerApi(routes: Parameters<typeof mockApi>[0]) {
+  return mockApi({
+    [ORDERS]: json(200, {
+      data: [],
+      meta: {
+        page: 1,
+        per_page: 10,
+        total: 0,
+        last_page: 1,
+        from: null,
+        to: null,
+      },
+      links: { first: "", last: "", prev: null, next: null },
+    }),
+    ...routes,
+  });
+}
 
 describe("detalhe do cliente (SCR-15)", () => {
-  it("shows the data, the masked document, contacts, addresses, equipment and the empty history of orders, and is accessible", async () => {
-    mockApi({ [GET]: json(200, { data: detail() }) });
+  it("shows the data, the masked document, contacts, addresses, equipment and the history of orders, and is accessible", async () => {
+    mockCustomerApi({ [GET]: json(200, { data: detail() }) });
     const { container } = renderSession(<CustomerDetailPage id="c1" />, OWNER);
 
     expect(
@@ -159,12 +179,12 @@ describe("detalhe do cliente (SCR-15)", () => {
       screen.getByText("Marca fictícia · modelo SX-12 · série EX-00123"),
     ).toBeInTheDocument();
     expect(screen.getByText("Instalado em 14/03/2025")).toBeInTheDocument();
-    // until the orders exist the card says so, in words, and asks for nothing
+    // the history of orders is its own card: without orders it says so, in words, and asks for nothing
     expect(
-      screen.getByRole("heading", { name: "Nenhuma ordem" }),
+      await screen.findByRole("heading", { name: "Nenhuma ordem" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/A criação de ordens ainda não está disponível/),
+      screen.getByText("As ordens deste cliente aparecem aqui."),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Editar" })).toHaveAttribute(
       "href",
@@ -178,7 +198,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("reveals the document only for customers.view_sensitive, announces it, and hides it again", async () => {
-    const calls = mockApi({
+    const calls = mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "POST /api/v1/customers/c1/document/reveal": json(200, {
         data: {
@@ -219,7 +239,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("the Dispatcher has no 'Revelar' and no 'Arquivar cliente' (BR-PER-12, BR-PER-09)", async () => {
-    mockApi({ [GET]: json(200, { data: detail() }) });
+    mockCustomerApi({ [GET]: json(200, { data: detail() }) });
     const user = userEvent.setup();
     renderSession(<CustomerDetailPage id="c1" />, DISPATCHER);
     await screen.findByTestId("document-value");
@@ -234,7 +254,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("a failed reveal says so and keeps the mask", async () => {
-    mockApi({
+    mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "POST /api/v1/customers/c1/document/reveal": problem(403, "forbidden"),
     });
@@ -255,7 +275,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("a customer without document says 'Não informado' and offers nothing to reveal", async () => {
-    mockApi({
+    mockCustomerApi({
       [GET]: json(200, {
         data: detail({ has_document: false, document_masked: null }),
       }),
@@ -267,7 +287,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("adds a contact: the dialog asks for e-mail or phone and the API receives the contact", async () => {
-    const calls = mockApi({
+    const calls = mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "POST /api/v1/customers/c1/contacts": json(201, {
         data: detail().contacts[0],
@@ -308,7 +328,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("deleting the primary contact asks who becomes the primary one, and sends it", async () => {
-    const calls = mockApi({
+    const calls = mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "DELETE /api/v1/customers/c1/contacts/k1": new Response(null, {
         status: 204,
@@ -342,7 +362,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("deleting a contact that is not the primary one needs no replacement", async () => {
-    const calls = mockApi({
+    const calls = mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "DELETE /api/v1/customers/c1/contacts/k2": new Response(null, {
         status: 204,
@@ -370,7 +390,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("adds an address (CEP with eight numbers, UF chosen) and archives another with a confirmation", async () => {
-    const calls = mockApi({
+    const calls = mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "POST /api/v1/customers/c1/addresses": json(201, {
         data: detail().addresses[0],
@@ -432,7 +452,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("with no address the card says it is needed to open orders", async () => {
-    mockApi({ [GET]: json(200, { data: detail({ addresses: [] }) }) });
+    mockCustomerApi({ [GET]: json(200, { data: detail({ addresses: [] }) }) });
     renderSession(<CustomerDetailPage id="c1" />, OWNER);
 
     expect(
@@ -443,7 +463,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("adds equipment; a repeated serial number shows under the field (409)", async () => {
-    mockApi({
+    mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "POST /api/v1/customers/c1/assets": problem(
         409,
@@ -483,7 +503,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("archiving asks first, says it cannot be undone, goes to the list and shows the toast", async () => {
-    const calls = mockApi({
+    const calls = mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "POST /api/v1/customers/c1/archive": new Response(null, { status: 204 }),
     });
@@ -511,7 +531,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("a customer with orders in progress: the 409 lists the orders with their status and links, and the dialog stays", async () => {
-    mockApi({
+    mockCustomerApi({
       [GET]: json(200, { data: detail() }),
       "POST /api/v1/customers/c1/archive": problem(
         409,
@@ -551,7 +571,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("an archived customer is readable and offers no change", async () => {
-    mockApi({
+    mockCustomerApi({
       [GET]: json(200, {
         data: detail({ archived_at: "2026-12-19T10:00:00Z" }),
       }),
@@ -579,7 +599,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("404 shows that the customer is not available; an error shows a retry", async () => {
-    mockApi({ [GET]: problem(404, "not_found") });
+    mockCustomerApi({ [GET]: problem(404, "not_found") });
     const { unmount } = renderSession(<CustomerDetailPage id="c1" />, OWNER);
     expect(
       await screen.findByText("Cliente não encontrado"),
@@ -587,7 +607,7 @@ describe("detalhe do cliente (SCR-15)", () => {
     unmount();
 
     let attempt = 0;
-    mockApi({
+    mockCustomerApi({
       [GET]: () => {
         attempt += 1;
         return attempt === 1
@@ -605,7 +625,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("the Technician sees the page of no permission and nothing is requested", () => {
-    const calls = mockApi({});
+    const calls = mockCustomerApi({});
     renderSession(
       <CustomerDetailPage id="c1" />,
       makeMe({
@@ -621,7 +641,7 @@ describe("detalhe do cliente (SCR-15)", () => {
   });
 
   it("text typed by users is shown as text (US-SEC-12)", async () => {
-    mockApi({
+    mockCustomerApi({
       [GET]: json(200, {
         data: detail({ internal_notes: "<script>alert(1)</script>" }),
       }),

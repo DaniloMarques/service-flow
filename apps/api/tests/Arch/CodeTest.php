@@ -77,6 +77,8 @@ test('ARQ-05: scope escapes and raw SQL appear only in the listed classes', func
         'Modules/Identity/Auth/AccountDirectory.php' => 'the one reader of accounts before a tenant exists: by e-mail, login and reset (users is global)',
         'Modules/Identity/Http/Middleware/RestoreRememberedSession.php' => 'User::query() loads the account of a valid device token (users is global)',
         'Modules/Identity/Jobs/SendPasswordResetMail.php' => 'no tenant job: reads the account by id (users is global)',
+        'Modules/WorkOrders/Queries/WorkOrderTimeline.php' => 'the timeline is a UNION of two tables (status history and audit log) read as one list, scoped by company and order in both branches, under row level security',
+        'Modules/WorkOrders/Console/CleanupAttachments.php' => 'calls attachment_cleanup_companies (SECURITY DEFINER, ids only) to learn which companies have attachments to clean; the cleaning is a job per company, inside its tenant',
         'Modules/Files/Poc/PocAttachmentRepository.php' => 'proof only: the test table behind the repository port; replaced by the model of work_order_attachments',
     ];
 
@@ -137,7 +139,7 @@ test('ARQ-08: every route is public by the contract, signed in by the contract, 
         }
 
         $middleware = collect($route->gatherMiddleware())->map(fn ($m) => is_string($m) ? $m : 'closure');
-        $hasPermission = $middleware->contains(fn (string $m): bool => str_starts_with($m, 'permission:'));
+        $hasPermission = $middleware->contains(fn (string $m): bool => str_starts_with($m, 'permission:') || str_starts_with($m, 'permission-any:'));
         $hasSignedIn = $middleware->contains('auth') && $middleware->contains('tenant');
         $exemptFromPermission = in_array($route->uri(), $signedInOnly, true) && $middleware->contains('limit:api-authenticated');
 
@@ -214,9 +216,12 @@ test('ARQ-11: modules depend on each other only along the graph of system-design
         'Catalog' => ['Audit'],
         // Workforce implements the TechnicianLifecycle contract of Identity and calls its user actions (deactivate, reactivate)
         'Workforce' => ['Identity', 'Audit'],
-        'WorkOrders' => ['Files', 'Customers', 'Catalog', 'Workforce', 'Audit'],
+        // WorkOrders reads the user and the permissions of Identity (names of authors, `work_orders.*` scopes), the customers, the catalog and the
+        // technicians, and implements the ports that Customers and Workforce declare (CustomerOrderGuard, TechnicianOrderGuard)
+        'WorkOrders' => ['Identity', 'Files', 'Customers', 'Catalog', 'Workforce', 'Audit'],
         'Notifications' => [],
-        'Reporting' => ['WorkOrders'],
+        // Reporting reads the orders through the visibility of the user, so it also knows the user and the permission checker
+        'Reporting' => ['WorkOrders', 'Identity'],
         'Scheduling' => ['WorkOrders', 'Workforce'],
         'Quotes' => ['WorkOrders', 'Audit'],
         'Billing' => [],

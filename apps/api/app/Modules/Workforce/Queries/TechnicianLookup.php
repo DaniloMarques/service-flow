@@ -2,6 +2,7 @@
 
 namespace App\Modules\Workforce\Queries;
 
+use App\Modules\Identity\Models\CompanyUser;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Rbac\PermissionChecker;
 use App\Modules\Workforce\Models\Technician;
@@ -62,6 +63,20 @@ final class TechnicianLookup
         $technician = $this->lock($technicianId);
 
         return $technician->trashed() ? throw new ProblemException('technician_archived') : $technician;
+    }
+
+    /**
+     * `lockActive` in the order of locks of every action that changes a member and his profile: the link of the user first,
+     * then the profile. The user of a profile never changes, so the link is found with a plain read of the profile.
+     *
+     * @throws ProblemException 404, 409 `technician_archived`
+     */
+    public function lockActiveWithLink(string $technicianId): Technician
+    {
+        $userId = $this->get($technicianId)->user_id;
+        CompanyUser::query()->where('user_id', $userId)->lockForUpdate()->first();
+
+        return $this->lockActive($technicianId);
     }
 
     /** The profile of a user of the company, archived included; null when there is none. */

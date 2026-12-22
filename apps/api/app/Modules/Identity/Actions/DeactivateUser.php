@@ -18,7 +18,9 @@ use Illuminate\Support\Facades\Gate;
  * the row stays (the authorship of history and audit depends on it). The next request of the user finds no active link and ends
  * with 401 session_revoked (ApplyTenantContext), login is refused, and the remembered devices are revoked now.
  * Order of the refusals: yourself (the Owner is told the Owner cannot be deactivated), then what the role may do (403), then the
- * orders of a technician (409 with the list, BR-TEC-03).
+ * orders of the technician profile (409 with the list, BR-TEC-03: by the profile, whatever the role).
+ * Order of locks, the same in every action that touches a member and a profile: the link, then the profile, then the orders
+ * are read, all in one transaction.
  */
 final class DeactivateUser
 {
@@ -32,24 +34,25 @@ final class DeactivateUser
 
     public function handle(User $actor, string $userId): CompanyUser
     {
-        $member = $this->members->find($userId);
+        $changed = DB::transaction(function () use ($actor, $userId): bool {
+            $member = $this->members->lock($userId);
 
-        if ((string) $member->user_id === (string) $actor->getKey()) {
-            throw new ProblemException($member->role_key === 'owner' ? 'owner_cannot_be_deactivated' : 'cannot_deactivate_self');
-        }
+            if ((string) $member->user_id === (string) $actor->getKey()) {
+                throw new ProblemException($member->role_key === 'owner' ? 'owner_cannot_be_deactivated' : 'cannot_deactivate_self');
+            }
 
-        Gate::forUser($actor)->authorize('deactivate', $member);
+            Gate::forUser($actor)->authorize('deactivate', $member);
 
-        if ($member->status === 'inactive') {
-            return $member;
-        }
+            if ($member->status === 'inactive') {
+                return false;
+            }
 
-        $blocking = $member->role_key === 'technician' ? $this->technicians->activeOrders((string) $member->user_id) : ['orders' => [], 'total' => 0];
-        if ($blocking['total'] > 0) {
-            throw new ProblemException('technician_has_active_orders', ['blocking_orders' => $blocking['orders'], 'blocking_orders_total' => $blocking['total']]);
-        }
+            $this->technicians->lockProfile((string) $member->user_id);
+            $blocking = $this->technicians->activeOrders((string) $member->user_id);
+            if ($blocking['total'] > 0) {
+                throw new ProblemException('technician_has_active_orders', ['blocking_orders' => $blocking['orders'], 'blocking_orders_total' => $blocking['total']]);
+            }
 
-        DB::transaction(function () use ($member): void {
             CompanyUser::query()->where('user_id', $member->user_id)->update([
                 'status' => 'inactive',
                 'deactivated_at' => now(),
@@ -58,9 +61,13 @@ final class DeactivateUser
 
             $this->technicians->deactivateProfile((string) $member->user_id);
             $this->audit->handle('user.deactivated', (string) $member->user_id);
+
+            return true;
         });
 
-        $this->devices->revokeAll((string) $member->user_id);
+        if ($changed) {
+            $this->devices->revokeAll($userId);
+        }
 
         return $this->members->find($userId);
     }

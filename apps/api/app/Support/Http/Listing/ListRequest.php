@@ -2,6 +2,7 @@
 
 namespace App\Support\Http\Listing;
 
+use App\Support\Http\RejectsUnsafeText;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -14,6 +15,8 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 abstract class ListRequest extends FormRequest
 {
+    use RejectsUnsafeText;
+
     public const DEFAULT_PER_PAGE = 25;
 
     public const MAX_PER_PAGE = 100;
@@ -47,8 +50,9 @@ abstract class ListRequest extends FormRequest
         return [
             'page' => ['sometimes', 'integer', 'between:1,1000000'],
             'per_page' => ['sometimes', 'integer', 'between:1,'.self::MAX_PER_PAGE],
-            'sort' => ['sometimes', 'string', 'max:200', function (string $attribute, mixed $value, callable $fail): void {
-                if (! Sorting::isValid((string) $value, $this->sortableFields())) {
+            // `bail`: `sort[]=name` is an array, and the check below only knows a string
+            'sort' => ['bail', 'sometimes', 'string', 'max:200', function (string $attribute, mixed $value, callable $fail): void {
+                if (! is_string($value) || ! Sorting::isValid($value, $this->sortableFields())) {
                     $fail('invalid_choice');
                 }
             }],

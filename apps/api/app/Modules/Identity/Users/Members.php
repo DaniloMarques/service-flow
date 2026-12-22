@@ -61,6 +61,14 @@ final class Members
         return $query;
     }
 
+    /** The same member with the row of the link locked (inside a transaction): the first lock of the order link, then profile. @throws ProblemException 404 */
+    public function lock(string $userId): CompanyUser
+    {
+        $member = Str::isUuid($userId) ? $this->query()->where('company_user.user_id', $userId)->lock('for update of company_user')->first() : null;
+
+        return $member ?? throw new ProblemException('not_found');
+    }
+
     /** @throws ProblemException 404 when the id is not a member of this company (or not an id at all) */
     public function find(string $userId): CompanyUser
     {

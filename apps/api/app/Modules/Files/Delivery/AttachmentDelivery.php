@@ -50,6 +50,8 @@ final class AttachmentDelivery
             'Content-Type' => $type,
             // A file that is not an image is downloaded, never rendered; an image shown by <img> needs no header
             'Cache-Control' => 'private, no-store',
+            // Nginx says it again with `always` (and adds the sandbox): the response is safe even where there is no proxy in front of the API
+            'X-Content-Type-Options' => 'nosniff',
         ];
 
         if (! FileSignature::isImage($type)) {

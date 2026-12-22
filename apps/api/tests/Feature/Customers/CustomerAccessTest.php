@@ -3,19 +3,21 @@
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Customers\Contracts\CustomerOrderGuard;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Customers\Support\NoCustomerOrders;
 use App\Modules\Tenancy\TenantContext;
+use App\Modules\WorkOrders\Support\OrdersOfCustomers;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Tests\Support\Browser;
+use Tests\Support\Flow;
 use Tests\Support\OpenApiContract;
+use Tests\Support\Orders;
 use Tests\Support\ResetValkey;
 use Tests\Support\SignedIn;
 use Tests\Support\Tenants;
 
 // The permission of each route by role (BR-PER-03, BR-PER-06, BR-PER-09, BR-PER-12), the Policy behind it, and the port to the orders
-// (CustomerOrderGuard) with the archive refused while a customer has a non-terminal order (AC-CUS-09-01, BR-CUS-12).
+// (CustomerOrderGuard) with the archive refused while a customer has a non-terminal order (the real orders) (AC-CUS-09-01, BR-CUS-12).
 
 uses(DatabaseTransactions::class);
 
@@ -27,7 +29,7 @@ beforeEach(function (): void {
     }
 });
 
-/** The 19 operations that the module implements, with the permission each one asks for. */
+/** The 20 operations of the customers (19 and the history of the orders), with the permission each one asks for. */
 function customerRoutes(): array
 {
     $c = (string) Str::uuid7();
@@ -41,6 +43,7 @@ function customerRoutes(): array
         'listCustomerContacts' => ['customers.view', 'get', "/customers/$c/contacts", []],
         'listCustomerAddresses' => ['customers.view', 'get', "/customers/$c/addresses", []],
         'listCustomerAssets' => ['customers.view', 'get', "/customers/$c/assets", []],
+        'listCustomerWorkOrders' => ['customers.view', 'get', "/customers/$c/work-orders", []],
         'createCustomer' => ['customers.create', 'post', '/customers', ['type' => 'individual', 'name' => 'X', 'email' => 'x@example.test']],
         'updateCustomer' => ['customers.update', 'patch', "/customers/$c", ['name' => 'X']],
         'createCustomerContact' => ['customers.update', 'post', "/customers/$c/contacts", $contact],
@@ -113,52 +116,57 @@ test('the Policy is the second line: it answers with the permission of the role,
     }
 });
 
-test('AC-CUS-09-01 (BR-CUS-12): with a non-terminal order the archive is a 409 with the list of the orders, and the customer is not archived', function (): void {
+test('AC-CUS-09-01 (BR-CUS-12): with a non-terminal order the archive is a 409 with the list of the orders, and the customer is not archived; the order that is done but not closed counts too', function (): void {
     $owner = SignedIn::as($this, $this->a, 'owner');
-    $id = $owner->post('/api/v1/customers', ['type' => 'company', 'name' => 'Condomínio Aurora', 'email' => 'a@example.test'])->json('data.id');
-    $orders = [['id' => (string) Str::uuid7(), 'number' => 'OS-2026-000123', 'status' => 'in_progress'], ['id' => (string) Str::uuid7(), 'number' => 'OS-2026-000118', 'status' => 'completed']];
-    app()->instance(CustomerOrderGuard::class, new class($orders, $id) implements CustomerOrderGuard
-    {
-        public function __construct(private array $orders, private string $customerId) {}
-
-        public function blocking(string $customerId): array
-        {
-            return $customerId === $this->customerId ? ['orders' => $this->orders, 'total' => count($this->orders)] : ['orders' => [], 'total' => 0];
-        }
-
-        public function activeCounts(array $customerIds): array
-        {
-            return in_array($this->customerId, $customerIds, true) ? [$this->customerId => 1] : [];
-        }
-    });
+    $fx = Orders::fixtures($this->a);
+    $tech = Orders::technician($this->a);
+    $inProgress = Orders::inStatus($this->a, $fx, 'in_progress', $tech);
+    $completed = Orders::inStatus($this->a, $fx, 'completed', $tech);
+    $id = $fx['customer'];
 
     $blocked = $owner->post("/api/v1/customers/$id/archive");
 
     $blocked->assertStatus(409)->assertJsonPath('code', 'customer_has_open_orders')->assertJsonPath('blocking_orders_total', 2)
-        ->assertJsonPath('blocking_orders.0.number', 'OS-2026-000123')->assertJsonPath('blocking_orders.1.status', 'completed');
+        ->assertJsonPath('blocking_orders.0.id', $completed)->assertJsonPath('blocking_orders.0.status', 'completed')->assertJsonPath('blocking_orders.1.id', $inProgress)->assertJsonPath('blocking_orders.1.status', 'in_progress');
+    expect($blocked->json('blocking_orders.0.number'))->toMatch('/^OS-\d{4}-\d{6}$/');
     OpenApiContract::assertOperation($blocked, 'archiveCustomer', 409);
     $this->a->run(fn () => expect(Customer::query()->whereKey($id)->exists())->toBeTrue()->and(AuditLog::query()->where('event_type', 'customer.archived')->count())->toBe(0));
 
-    // the count of the list and of the detail comes from the same port
+    // the count of the list and of the detail is the orders from `open` to `waiting`: the completed one is not "active" there
     expect($owner->get('/api/v1/customers')->json('data.0.active_orders_count'))->toBe(1)
         ->and($owner->get("/api/v1/customers/$id")->json('data.active_orders_count'))->toBe(1);
 
-    // once the orders are over the archive goes through
-    app()->instance(CustomerOrderGuard::class, new NoCustomerOrders);
+    // closed and cancelled orders do not stop it: once the orders are over the archive goes through
+    // the work is done by the real workflow: the order in progress is cancelled and the completed one is closed
+    Flow::do($this->a, $inProgress, 'cancel');
+    Flow::do($this->a, $completed, 'close');
     $owner->post("/api/v1/customers/$id/archive")->assertNoContent();
     $this->a->run(fn () => expect(Customer::query()->whereKey($id)->exists())->toBeFalse()->and(Customer::withTrashed()->whereKey($id)->exists())->toBeTrue());
 });
 
-test('the port is bound to the implementation without orders until the real one is bound', function (): void {
-    expect(app(CustomerOrderGuard::class))->toBeInstanceOf(NoCustomerOrders::class)
-        ->and(app(CustomerOrderGuard::class)->blocking((string) Str::uuid7()))->toBe(['orders' => [], 'total' => 0])
-        ->and(app(CustomerOrderGuard::class)->activeCounts([(string) Str::uuid7()]))->toBe([]);
+test('the port is bound to the real orders: the blocking list and the counts come from work_orders, and a customer with no order is not blocked', function (): void {
+    $fx = Orders::fixtures($this->a);
+    $guard = app(CustomerOrderGuard::class);
+    Orders::inStatus($this->a, $fx, 'open');
+    Orders::inStatus($this->a, $fx, 'waiting', Orders::technician($this->a));
+    Orders::inStatus($this->a, $fx, 'cancelled');
+
+    $this->a->run(function () use ($guard, $fx): void {
+        expect($guard)->toBeInstanceOf(OrdersOfCustomers::class)
+            ->and($guard->blocking((string) Str::uuid7()))->toBe(['orders' => [], 'total' => 0])
+            ->and($guard->activeCounts([(string) Str::uuid7()]))->toBe([])
+            ->and($guard->blocking($fx['customer'])['total'])->toBe(2)
+            ->and($guard->activeCounts([$fx['customer']]))->toBe([$fx['customer'] => 2]);
+    });
 });
 
-test('GET /customers/{id}/work-orders is not implemented yet: it is the only customer operation that stays in the list of the orders package', function (): void {
-    $notImplemented = require base_path('tests/Support/openapi-not-implemented.php');
-    $customers = array_values(array_filter($notImplemented, fn (string $operation): bool => str_contains(strtolower($operation), 'customer')));
+test('AC-CUS-09-02: the archive of a customer of another company is a 404, and the orders of the other company are not counted', function (): void {
+    $b = Tenants::create('Empresa B');
+    $fxB = Orders::fixtures($b);
+    Orders::create($b, $fxB);
+    $fx = Orders::fixtures($this->a);
 
-    expect($customers)->toBe(['listCustomerWorkOrders']);
-    SignedIn::as($this, $this->a, 'owner')->get('/api/v1/customers/'.Str::uuid7().'/work-orders')->assertNotFound();
+    // the customer of A has no order: it is archived although B has an order for a customer of its own
+    SignedIn::as($this, $this->a, 'owner')->post("/api/v1/customers/{$fx['customer']}/archive")->assertNoContent();
+    SignedIn::as($this, $this->a, 'owner')->post("/api/v1/customers/{$fxB['customer']}/archive")->assertNotFound();
 });

@@ -203,7 +203,7 @@ describe("lista de clientes (SCR-14)", () => {
     expect(screen.queryByText("Busca por documento")).toBeNull();
   });
 
-  it("a phone or a name that only looks like a document is a normal search", async () => {
+  it("a name is a normal search and goes to the address of the page", async () => {
     const calls = mockApi({ [LIST]: page(ROWS) });
     const user = userEvent.setup();
     renderSession(<CustomersPage />, OWNER);
@@ -211,16 +211,83 @@ describe("lista de clientes (SCR-14)", () => {
 
     await user.type(
       screen.getByRole("searchbox", { name: "Buscar clientes" }),
-      "(11) 98888-7777{Enter}",
+      "Aurora{Enter}",
     );
 
     expect(nav.replace).toHaveBeenLastCalledWith(
-      expect.stringContaining("search="),
+      expect.stringContaining("search=Aurora"),
       { scroll: false },
     );
     expect(
       calls.filter((c) => c.url.includes("/customers/search")),
     ).toHaveLength(0);
+  });
+
+  it("a term with 7 digits or more (a phone, a document that is not complete, one with a typo, a prefix or a letter) is searched but never put in the address of the page", async () => {
+    const calls = mockApi({ [LIST]: page(ROWS) });
+    const user = userEvent.setup();
+    renderSession(<CustomersPage />, OWNER);
+    await screen.findByRole("table");
+    const box = screen.getByRole("searchbox", { name: "Buscar clientes" });
+
+    for (const term of [
+      "(11) 98888-7777",
+      "123.456.78",
+      "123.456.789-08",
+      "12345678",
+      "cpf 123.456.789-09",
+      "123.456.78a",
+      "12.345.678/0001-9x",
+    ]) {
+      await user.clear(box);
+      await user.type(box, `${term}{Enter}`);
+      await waitFor(() =>
+        expect(
+          calls.some(
+            (c) =>
+              c.method === "GET" &&
+              new URL(c.url).searchParams.get("search") === term,
+          ),
+        ).toBe(true),
+      );
+    }
+
+    // none of them reached the router (the address), none of them the exact search by document
+    expect(nav.replace).not.toHaveBeenCalledWith(
+      expect.stringMatching(/search=/),
+      expect.anything(),
+    );
+    expect(
+      calls.filter((c) => c.url.includes("/customers/search")),
+    ).toHaveLength(0);
+
+    // a short number, six digits, is an ordinary search (a street number, a zip fragment)
+    await user.clear(box);
+    await user.type(box, "123456{Enter}");
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      expect.stringContaining("search=123456"),
+      { scroll: false },
+    );
+  });
+
+  it("the term in memory is cleared with the filters, and the list goes back to what the address holds", async () => {
+    const calls = mockApi({ [LIST]: page([]) });
+    const user = userEvent.setup();
+    renderSession(<CustomersPage />, OWNER);
+    await screen.findByText("Cadastre seu primeiro cliente");
+
+    await user.type(
+      screen.getByRole("searchbox", { name: "Buscar clientes" }),
+      "123.456.78{Enter}",
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Limpar filtros" }),
+    );
+
+    await waitFor(() => {
+      const last = calls.filter((c) => c.method === "GET").at(-1)!;
+      expect(new URL(last.url).searchParams.get("search")).toBeNull();
+    });
   });
 
   it("shows 'Cadastre seu primeiro cliente' with the button on first use, and 'Limpar filtros' when a filter finds nothing", async () => {

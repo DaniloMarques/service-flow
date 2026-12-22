@@ -42,10 +42,30 @@ const TECH = {
   updated_at: "2026-12-10T12:00:00Z",
 };
 const GET = "GET /api/v1/technicians/t1";
+const ORDERS = "GET /api/v1/technicians/t1/work-orders";
+
+/** mockApi with the history of orders of the technician (SCR-19 reads it): empty unless the test says otherwise. */
+function mockTechnicianApi(routes: Parameters<typeof mockApi>[0]) {
+  return mockApi({
+    [ORDERS]: json(200, {
+      data: [],
+      meta: {
+        page: 1,
+        per_page: 10,
+        total: 0,
+        last_page: 1,
+        from: null,
+        to: null,
+      },
+      links: { first: "", last: "", prev: null, next: null },
+    }),
+    ...routes,
+  });
+}
 
 describe("perfil do técnico (SCR-19)", () => {
-  it("shows the data, the specialties and an explanatory empty history that calls no API, and is accessible", async () => {
-    const calls = mockApi({ [GET]: json(200, { data: TECH }) });
+  it("shows the data, the specialties and the history of orders, and is accessible", async () => {
+    const calls = mockTechnicianApi({ [GET]: json(200, { data: TECH }) });
     const { container } = renderSession(
       <TechnicianDetailPage id="t1" />,
       OWNER,
@@ -60,11 +80,14 @@ describe("perfil do técnico (SCR-19)", () => {
     expect(
       within(data).getByText("Climatização, Elétrica"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Nenhuma ordem atendida")).toBeInTheDocument();
+    // the history comes from the API; without orders the card explains why it is empty
+    expect(await screen.findByText("Nenhuma ordem")).toBeInTheDocument();
     expect(
-      screen.getByText(/A criação de ordens ainda não está disponível/),
+      screen.getByText(/As ordens que este técnico atendeu aparecem aqui/),
     ).toBeInTheDocument();
-    expect(calls.some((c) => c.url.includes("work-orders"))).toBe(false);
+    expect(
+      calls.some((c) => c.url.includes("/technicians/t1/work-orders")),
+    ).toBe(true);
     expect(
       screen.getByRole("link", { name: "Voltar para técnicos" }),
     ).toHaveAttribute("href", "/technicians");
@@ -72,7 +95,7 @@ describe("perfil do técnico (SCR-19)", () => {
   });
 
   it("without technicians.manage there is no action (the Technician and the Dispatcher only read)", async () => {
-    mockApi({ [GET]: json(200, { data: TECH }) });
+    mockTechnicianApi({ [GET]: json(200, { data: TECH }) });
     renderSession(<TechnicianDetailPage id="t1" />, READER);
 
     await screen.findByRole("heading", { level: 1, name: "Jonas Almeida" });
@@ -81,7 +104,7 @@ describe("perfil do técnico (SCR-19)", () => {
   });
 
   it("another company's technician, or another technician's profile for the Technician, is the not-found state", async () => {
-    mockApi({ [GET]: problem(404, "not_found") });
+    mockTechnicianApi({ [GET]: problem(404, "not_found") });
     renderSession(<TechnicianDetailPage id="t1" />, OWNER);
 
     expect(
@@ -93,7 +116,7 @@ describe("perfil do técnico (SCR-19)", () => {
   });
 
   it("a failure is an error with Tentar novamente", async () => {
-    mockApi({ [GET]: problem(500, "internal_error") });
+    mockTechnicianApi({ [GET]: problem(500, "internal_error") });
     renderSession(<TechnicianDetailPage id="t1" />, OWNER);
 
     expect(
@@ -106,7 +129,7 @@ describe("perfil do técnico (SCR-19)", () => {
 
   it("edits the phone and the specialties", async () => {
     const patches: unknown[] = [];
-    mockApi({
+    mockTechnicianApi({
       [GET]: json(200, { data: TECH }),
       "PATCH /api/v1/technicians/t1": async (request) => {
         patches.push(await request.json());
@@ -143,7 +166,7 @@ describe("perfil do técnico (SCR-19)", () => {
   });
 
   it("deactivating asks first, warns about the login, and sends one POST", async () => {
-    const calls = mockApi({
+    const calls = mockTechnicianApi({
       [GET]: json(200, { data: TECH }),
       "POST /api/v1/technicians/t1/deactivate": json(200, {
         data: { ...TECH, is_active: false },
@@ -171,7 +194,7 @@ describe("perfil do técnico (SCR-19)", () => {
   });
 
   it("a technician with active orders cannot be deactivated: the 409 lists the orders to reassign (BR-TEC-03)", async () => {
-    mockApi({
+    mockTechnicianApi({
       [GET]: json(200, { data: TECH }),
       "POST /api/v1/technicians/t1/deactivate": problem(
         409,
@@ -204,7 +227,7 @@ describe("perfil do técnico (SCR-19)", () => {
   });
 
   it("an inactive technician shows the notice and can be reactivated", async () => {
-    const calls = mockApi({
+    const calls = mockTechnicianApi({
       [GET]: json(200, { data: { ...TECH, is_active: false } }),
       "POST /api/v1/technicians/t1/reactivate": json(200, { data: TECH }),
     });
@@ -225,8 +248,36 @@ describe("perfil do técnico (SCR-19)", () => {
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
+  it("a profile whose user is not a technician any more says so and why, and stays inactive", async () => {
+    mockTechnicianApi({
+      [GET]: json(200, { data: { ...TECH, is_active: false } }),
+      "POST /api/v1/technicians/t1/reactivate": problem(
+        409,
+        "technician_role_mismatch",
+      ),
+    });
+    const user = userEvent.setup();
+    renderSession(<TechnicianDetailPage id="t1" />, OWNER);
+    await screen.findByRole("heading", { level: 1 });
+
+    await user.click(screen.getByRole("button", { name: "Mais ações" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reativar" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Reativar técnico" }),
+    );
+
+    expect(
+      await within(dialog).findByText("Este usuário não é mais técnico"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Volte o papel para Técnico/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Técnico reativado")).toBeNull();
+  });
+
   it("archiving asks first, says it cannot be undone, and goes back to the list", async () => {
-    mockApi({
+    mockTechnicianApi({
       [GET]: json(200, { data: TECH }),
       "POST /api/v1/technicians/t1/archive": new Response(null, {
         status: 204,
@@ -255,7 +306,7 @@ describe("perfil do técnico (SCR-19)", () => {
   });
 
   it("an archived technician is read only, with the notice", async () => {
-    mockApi({
+    mockTechnicianApi({
       [GET]: json(200, {
         data: {
           ...TECH,
@@ -276,7 +327,7 @@ describe("perfil do técnico (SCR-19)", () => {
   });
 
   it("without technicians.view it is the no-permission screen", () => {
-    const calls = mockApi({});
+    const calls = mockTechnicianApi({});
     renderSession(
       <TechnicianDetailPage id="t1" />,
       makeMe({ role: "customer", permissions: {} }),

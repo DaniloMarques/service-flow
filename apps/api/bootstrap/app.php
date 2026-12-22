@@ -3,6 +3,7 @@
 use App\Http\Middleware\AssignRequestId;
 use App\Modules\Identity\Http\Middleware\ApplyAuthenticatedRateLimit;
 use App\Modules\Identity\Http\Middleware\ApplyCompanyRateLimit;
+use App\Modules\Identity\Http\Middleware\ApplyDocumentWriteRateLimit;
 use App\Modules\Identity\Http\Middleware\ApplyRouteRateLimits;
 use App\Modules\Identity\Http\Middleware\ApplyTenantContext;
 use App\Modules\Identity\Http\Middleware\AttachSessionHeaders;
@@ -10,11 +11,13 @@ use App\Modules\Identity\Http\Middleware\ConfigureCookiePolicy;
 use App\Modules\Identity\Http\Middleware\EnforceSessionLimits;
 use App\Modules\Identity\Http\Middleware\EnsureJsonRequest;
 use App\Modules\Identity\Http\Middleware\EnsureTrustedOrigin;
+use App\Modules\Identity\Http\Middleware\RequireAnyPermission;
 use App\Modules\Identity\Http\Middleware\RequirePermission;
 use App\Modules\Identity\Http\Middleware\RestoreRememberedSession;
 use App\Modules\Identity\Http\Middleware\StartApiSession;
 use App\Support\Http\ProblemException;
 use App\Support\Http\ProblemRenderer;
+use App\Support\Logging\DatabaseErrorReport;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Session\Middleware\AuthenticatesSessions;
@@ -53,8 +56,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'tenant' => ApplyTenantContext::class,
             'permission' => RequirePermission::class,
+            'permission-any' => RequireAnyPermission::class,
             'limit' => ApplyAuthenticatedRateLimit::class,
             'limit-company' => ApplyCompanyRateLimit::class,
+            'limit-document-write' => ApplyDocumentWriteRateLimit::class,
         ]);
         // Single origin behind the proxy (ADR-0003): no CORS headers needed
         $middleware->remove(HandleCors::class);
@@ -91,17 +96,22 @@ return Application::configure(basePath: dirname(__DIR__))
             ApplyAuthenticatedRateLimit::class,
             ApplyTenantContext::class,
             ApplyCompanyRateLimit::class,
+            ApplyDocumentWriteRateLimit::class,
             ThrottleRequests::class,
             ThrottleRequestsWithRedis::class,
             AuthenticatesSessions::class,
             SubstituteBindings::class,
             RequirePermission::class,
+            RequireAnyPermission::class,
             Authorize::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Expected answers (invalid credentials, invalid reset token) are not errors: they are not reported
         $exceptions->dontReport(ProblemException::class);
+        // A database error is logged without the values bound to the query or the row PostgreSQL names: the default report would
+        // A callback that returns false stops the default report, which is what we want exactly when a database error is in the chain
+        $exceptions->report(fn (Throwable $e) => DatabaseErrorReport::report($e) ? false : null);
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => ProblemRenderer::appliesTo($request),
         );

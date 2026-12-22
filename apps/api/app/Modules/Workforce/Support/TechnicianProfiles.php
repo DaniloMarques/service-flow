@@ -4,8 +4,10 @@ namespace App\Modules\Workforce\Support;
 
 use App\Modules\Audit\Actions\RecordAuditEvent;
 use App\Modules\Identity\Contracts\TechnicianLifecycle;
+use App\Modules\Identity\Models\CompanyUser;
 use App\Modules\Workforce\Contracts\TechnicianOrderGuard;
 use App\Modules\Workforce\Models\Technician;
+use App\Support\Http\ProblemException;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -34,6 +36,20 @@ final class TechnicianProfiles implements TechnicianLifecycle
         return $technician === null ? ['orders' => [], 'total' => 0] : $this->orders->blocking((string) $technician->getKey());
     }
 
+    /** @throws ProblemException 409 `technician_has_active_orders` with the list (BR-TEC-03); depends on the profile, never on the role */
+    public function assertNoActiveOrders(string $userId): void
+    {
+        $blocking = $this->activeOrders($userId);
+        if ($blocking['total'] > 0) {
+            throw new ProblemException('technician_has_active_orders', ['blocking_orders' => $blocking['orders'], 'blocking_orders_total' => $blocking['total']]);
+        }
+    }
+
+    public function lockProfile(string $userId): void
+    {
+        Technician::withTrashed()->where('user_id', $userId)->lockForUpdate()->first();
+    }
+
     public function deactivateProfile(string $userId): void
     {
         $technician = Technician::query()->where('user_id', $userId)->where('is_active', true)->lockForUpdate()->first();
@@ -47,6 +63,12 @@ final class TechnicianProfiles implements TechnicianLifecycle
 
     public function reactivateProfile(string $userId): void
     {
+        // A profile is active only for an active link with the role `technician` (BR-TEC-01): a dispatcher who used to be one stays inactive
+        $link = CompanyUser::query()->where('user_id', $userId)->first();
+        if ($link === null || $link->status !== 'active' || $link->role_key !== 'technician') {
+            return;
+        }
+
         $technician = Technician::query()->where('user_id', $userId)->where('is_active', false)->lockForUpdate()->first();
 
         // The event of the user (`user.reactivated`) already says it; the catalog has no `technician.reactivated`

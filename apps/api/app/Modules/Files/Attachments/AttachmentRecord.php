@@ -23,5 +23,7 @@ final readonly class AttachmentRecord
         public string $status,
         public bool $removed = false,
         public ?string $originalFilename = null,
+        /** The ETag of the object as the verification read it: the delivery serves the object only while the storage still reports it. */
+        public ?string $etag = null,
     ) {}
 }

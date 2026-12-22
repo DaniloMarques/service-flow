@@ -83,3 +83,12 @@ export function maskDocument(
     .replace(/^(.{2})\.(.{3})\.(.{3})(.)/, "$1.$2.$3/$4")
     .replace(/^(.{2})\.(.{3})\.(.{3})\/(.{4})(.)/, "$1.$2.$3/$4-$5");
 }
+
+/**
+ * A term with seven digits or more, whatever else it holds (a phone, a document that is not complete or has a typo, "cpf 123.456.789-09",
+ * a number with a letter). It is searched, but it is never put in the address of the page: the part of a CPF that was typed
+ * is still a CPF, and a prefix or a letter does not change that.
+ */
+export function carriesLongNumber(raw: string): boolean {
+  return raw.replace(/\D/g, "").length >= 7;
+}

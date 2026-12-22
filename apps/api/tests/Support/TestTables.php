@@ -6,39 +6,11 @@ use App\Support\Database\Rls;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Stand-in for work_orders (a MVP table), created by the tests as sf_owner with the shape of data-model.md 5.1,
- * to test concurrency before the real table exists. idempotency_keys is the real table.
+ * Stand-in tables of the tests, created as sf_owner with the policy and the privileges the real tables get from the migration helper. Only
+ * `tests_attachments` is left: `work_orders` is the real table (the concurrency tests run on it).
  */
 final class TestTables
 {
-    public static function create(): void
-    {
-        $owner = DB::connection('pgsql_owner');
-        $owner->unprepared('DROP TABLE IF EXISTS tests_attachments, tests_work_orders');
-
-        // Same expression as data-model.md 5.1 (the ::text on the year is explicit; PostgreSQL 18 accepts it without).
-        $owner->unprepared(<<<'SQL'
-            CREATE TABLE tests_work_orders (
-                id uuid PRIMARY KEY DEFAULT uuidv7(),
-                company_id uuid NOT NULL REFERENCES companies (id),
-                number_seq bigint NOT NULL,
-                number_year smallint NOT NULL,
-                number varchar(32) GENERATED ALWAYS AS (
-                    'OS-' || number_year::text || '-' ||
-                    CASE WHEN number_seq > 999999 THEN number_seq::text ELSE lpad(number_seq::text, 6, '0') END
-                ) STORED,
-                created_by uuid,
-                created_at timestamptz(6) NOT NULL DEFAULT now(),
-                UNIQUE (company_id, id),
-                UNIQUE (company_id, number_seq),
-                UNIQUE (company_id, number)
-            )
-            SQL);
-
-        // Same policy and privileges the real tables get from the migration helper.
-        DB::connection('pgsql_owner')->unprepared(self::policySql('tests_work_orders'));
-    }
-
     /**
      * Stand-in for work_order_attachments (data-model.md 7.22) read by the proof repository of the delivery proofs.
      * `assigned_user_id` stands for the technician assigned to the order of the attachment (visibility, BR-PER-04).
@@ -58,6 +30,7 @@ final class TestTables
                 content_type varchar(100) NOT NULL,
                 declared_size_bytes bigint NOT NULL,
                 verified_size_bytes bigint,
+                verified_etag varchar(100),
                 storage_key varchar(512) NOT NULL UNIQUE,
                 status varchar(10) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'available', 'rejected')),
                 rejection_reason varchar(30),

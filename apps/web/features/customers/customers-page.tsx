@@ -23,7 +23,7 @@ import { Button } from "@/shared/ui/button";
 import { Select } from "@/shared/ui/select";
 
 import { listCustomers, searchByDocument, type CustomerSummary } from "./api";
-import { documentKind } from "./document";
+import { documentKind, carriesLongNumber } from "./document";
 
 const CONFIG: ListConfig = {
   filters: ["search", "type", "include_archived"],
@@ -70,9 +70,20 @@ function CustomersScreen() {
   // The document being searched: in memory only, never in the URL
   const [document, setDocument] = React.useState<string | null>(null);
 
+  // A search with seven digits or more (a phone, a document that is not complete yet, "cpf 123..."): sent to the list, but kept in
+  // memory, never in the address of the page, the history of the browser or the log of the server
+  const [numericTerm, setNumericTerm] = React.useState<string | null>(null);
+  const apiQuery = React.useMemo(
+    () =>
+      numericTerm === null
+        ? list.apiQuery
+        : { ...list.apiQuery, search: numericTerm },
+    [list.apiQuery, numericTerm],
+  );
+
   const listQuery = useQuery({
-    queryKey: ["customers", list.apiQuery],
-    queryFn: () => listCustomers(list.apiQuery),
+    queryKey: ["customers", apiQuery],
+    queryFn: () => listCustomers(apiQuery),
     placeholderData: keepPreviousData,
     enabled: document === null,
   });
@@ -85,15 +96,28 @@ function CustomersScreen() {
   const byDocument = document !== null;
   const rows = byDocument ? documentQuery.data : listQuery.data?.items;
   const active = byDocument ? documentQuery : listQuery;
-  const filtersActive = byDocument || list.hasFilters;
+  const filtersActive = byDocument || numericTerm !== null || list.hasFilters;
+
+  const clearSearch = () => {
+    setDocument(null);
+    setNumericTerm(null);
+    list.clearFilters();
+  };
 
   const onSearch = (value: string) => {
     if (documentKind(value) !== null) {
       setDocument(value);
+      setNumericTerm(null);
       list.update({ filters: { search: null } });
       return;
     }
     setDocument(null);
+    if (carriesLongNumber(value)) {
+      setNumericTerm(value);
+      list.update({ filters: { search: null } });
+      return;
+    }
+    setNumericTerm(null);
     list.update({ filters: { search: value } });
   };
 
@@ -146,7 +170,9 @@ function CustomersScreen() {
           <SearchField
             label={m.customers.searchLabel}
             placeholder={m.customers.search}
-            value={byDocument ? "" : (list.state.filters.search ?? "")}
+            value={
+              byDocument ? "" : (numericTerm ?? list.state.filters.search ?? "")
+            }
             onSearch={onSearch}
           />
           <div className="w-44 max-md:w-full">
@@ -185,14 +211,7 @@ function CustomersScreen() {
             <span className="text-text-secondary">
               {m.customers.documentSearchHint}
             </span>
-            <Button
-              variant="plain"
-              size="sm"
-              onClick={() => {
-                setDocument(null);
-                list.clearFilters();
-              }}
-            >
+            <Button variant="plain" size="sm" onClick={clearSearch}>
               {m.customers.clearDocument}
             </Button>
           </div>
@@ -219,10 +238,7 @@ function CustomersScreen() {
           sort={list.state.sort}
           onSortChange={(sort) => list.update({ sort })}
           filtersActive={filtersActive}
-          onClearFilters={() => {
-            setDocument(null);
-            list.clearFilters();
-          }}
+          onClearFilters={clearSearch}
           empty={{
             title: m.customers.emptyTitle,
             body: m.customers.emptyBody,

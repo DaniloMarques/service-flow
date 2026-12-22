@@ -266,7 +266,7 @@ test('a document can be changed to a free one, kept, removed with null, and cann
     $id = cusMake($this, $this->a, ['type' => 'individual', 'name' => 'Maria', 'document' => CUS_CPF]);
     $other = cusMake($this, $this->a, ['type' => 'individual', 'name' => 'João', 'document' => '123.456.789-09']);
 
-    $owner->patch("/api/v1/customers/$id", ['document' => '529.982.247-25'])->assertOk()->assertJsonPath('data.document_masked', '***.982.247-**');
+    $owner->patch("/api/v1/customers/$id", ['document' => '529.982.247-25'])->assertOk()->assertJsonPath('data.document_masked', '***.***.247-**');
     $same = $this->a->run(fn () => AuditLog::query()->where('entity_id', $id)->where('event_type', 'customer.updated')->count());
     expect($same)->toBe(0);
 

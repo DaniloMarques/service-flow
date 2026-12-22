@@ -27,9 +27,16 @@ interface TechnicianLifecycle
      */
     public function activeOrders(string $userId): array;
 
+    /**
+     * Locks the profile of the user (archived included), if there is one. The order of locks of every action that changes a member and
+     * his profile is the link (`company_user`) first and the profile second, with the check of the orders after both.
+     */
+    public function lockProfile(string $userId): void;
+
     /** Deactivates the profile together with the link or the role (same action as `POST /technicians/{id}/deactivate`). */
     public function deactivateProfile(string $userId): void;
 
+    /** Brings the profile back, but only for an active link with the role `technician` (BR-TEC-01): for anyone else it does nothing. */
     public function reactivateProfile(string $userId): void;
 
     /**

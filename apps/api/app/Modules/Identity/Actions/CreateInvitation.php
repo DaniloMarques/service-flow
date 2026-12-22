@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\Gate;
  * e-mail without an account, with an account in another company, or with an account without a link, because the accounts of
  * other companies are never looked at. The one conflict told is the own company's: an active member (409).
  * An e-mail that already has a pending invitation is invited again through the same row: a new token and a new expiry, which
- * ends the previous link (the same path as a resend). The e-mail itself goes through the outbox, after the commit.
+ * ends the previous link (the same path as a resend), so it needs the same authority as resending or revoking that invitation
+ * (403 `invitation_role_not_allowed`) and the actor becomes the one who invited. The e-mail itself goes through the outbox, after the commit.
  */
 final class CreateInvitation
 {
@@ -69,8 +70,9 @@ final class CreateInvitation
             $invitation = Invitation::query()->create([...$fields, 'email' => $email, 'created_by' => $this->tenant->userId()]);
             $this->audit->handle('invitation.created', (string) $invitation->getKey(), ['email' => ['old' => null, 'new' => $email], 'role_key' => ['old' => null, 'new' => $roleKey]]);
         } else {
+            Gate::forUser($actor)->authorize('manage', $pending);
             $oldRole = $pending->role_key;
-            $pending->forceFill($fields)->save();
+            $pending->forceFill([...$fields, 'created_by' => $this->tenant->userId()])->save();
             $invitation = $pending;
             $this->audit->handle('invitation.resent', (string) $invitation->getKey(), $oldRole === $roleKey ? [] : ['role_key' => ['old' => $oldRole, 'new' => $roleKey]]);
         }

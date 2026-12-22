@@ -33,6 +33,10 @@ final class Problem
     public static function response(Request $request, int $status, string $code, string $title, string $detail, array $extensions = [], array $headers = []): JsonResponse
     {
         $requestId = $request->attributes->get('request_id');
+        // `errors` is a map of the field name to its errors, always an object: a list of one entry under the key 0 is still a map
+        if (isset($extensions['errors']) && is_array($extensions['errors'])) {
+            $extensions['errors'] = (object) $extensions['errors'];
+        }
 
         return response()->json([
             'type' => 'urn:serviceflow:problem:'.$code,

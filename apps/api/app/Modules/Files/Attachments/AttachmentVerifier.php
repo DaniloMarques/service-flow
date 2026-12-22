@@ -2,8 +2,10 @@
 
 namespace App\Modules\Files\Attachments;
 
+use App\Modules\Files\Storage\ObjectSeal;
 use App\Modules\Files\Storage\ObjectStore;
 use App\Modules\Files\Storage\StorageKey;
+use RuntimeException;
 
 /**
  * Looks at the stored object, not at what the client declared (BR-WO-42): real size, content type of the
@@ -15,6 +17,7 @@ final class AttachmentVerifier
     public function __construct(
         private readonly AttachmentRepository $attachments,
         private readonly ObjectStore $store,
+        private readonly ObjectSeal $seal,
         private readonly StorageKey $keys,
     ) {}
 
@@ -31,8 +34,8 @@ final class AttachmentVerifier
 
         $result = $this->inspect($attachment);
 
-        if (is_int($result)) {
-            return $this->attachments->markAvailable($attachment->id, $result)
+        if ($result instanceof SealedObject) {
+            return $this->attachments->markAvailable($attachment->id, $result->size, $result->etag)
                 ? VerificationOutcome::Available
                 : VerificationOutcome::Skipped;
         }
@@ -45,8 +48,11 @@ final class AttachmentVerifier
             : VerificationOutcome::Skipped;
     }
 
-    /** The verified size in bytes when the object passes, otherwise the reason it fails. */
-    private function inspect(AttachmentRecord $attachment): RejectionReason|int
+    /**
+     * The size and the ETag of the object when it passes, otherwise the reason it fails. ONE ranged read gives the bytes, the ETag, the size and the
+     * type of the same version of the object, so the ETag that is kept is the one of the bytes that were checked.
+     */
+    private function inspect(AttachmentRecord $attachment): RejectionReason|SealedObject
     {
         $declared = FileSignature::normalize($attachment->contentType);
 
@@ -54,23 +60,28 @@ final class AttachmentVerifier
             return RejectionReason::InvalidType;
         }
 
-        $head = $this->store->head($attachment->storageKey);
+        $object = $this->seal->inspect($attachment->storageKey, FileSignature::PROBE_LENGTH);
 
-        if ($head === null) {
+        if ($object === null) {
             return RejectionReason::SizeMismatch;
         }
-        if ($head->size > FileSignature::MAX_BYTES) {
+        if ($object->size > FileSignature::MAX_BYTES) {
             return RejectionReason::TooLarge;
         }
-        if ($head->size !== $attachment->declaredSizeBytes) {
+        if ($object->size !== $attachment->declaredSizeBytes) {
             return RejectionReason::SizeMismatch;
         }
-        if (FileSignature::normalize($head->contentType) !== $declared) {
+        if (FileSignature::normalize($object->contentType) !== $declared) {
             return RejectionReason::InvalidType;
         }
+        if (FileSignature::detect($object->bytes) !== $declared) {
+            return RejectionReason::SignatureMismatch;
+        }
+        if ($object->etag === '') {
+            // An engine that gives no ETag cannot seal the object: fail the job (it retries) instead of marking available what cannot be checked later
+            throw new RuntimeException('The storage returned no ETag for the object.');
+        }
 
-        $bytes = $this->store->firstBytes($attachment->storageKey, FileSignature::PROBE_LENGTH);
-
-        return FileSignature::detect($bytes) === $declared ? $head->size : RejectionReason::SignatureMismatch;
+        return new SealedObject($object->size, $object->etag);
     }
 }

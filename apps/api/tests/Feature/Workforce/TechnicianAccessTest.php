@@ -6,13 +6,14 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\TenantContext;
 use App\Modules\Workforce\Contracts\TechnicianOrderGuard;
 use App\Modules\Workforce\Models\Technician;
-use App\Modules\Workforce\Support\NoTechnicianOrders;
 use App\Modules\Workforce\Support\TechnicianProfiles;
+use App\Modules\WorkOrders\Support\OrdersOfTechnicians;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Tests\Support\Browser;
 use Tests\Support\OpenApiContract;
+use Tests\Support\Orders;
 use Tests\Support\ResetValkey;
 use Tests\Support\SignedIn;
 use Tests\Support\Tenants;
@@ -30,7 +31,7 @@ beforeEach(function (): void {
     }
 });
 
-/** The 7 operations that the module implements, with the permission each one asks for. */
+/** The 8 operations of the technicians (7 and the history of the orders), with the permission each one asks for. */
 function technicianRoutes(): array
 {
     $t = (string) Str::uuid7();
@@ -43,6 +44,7 @@ function technicianRoutes(): array
         'archiveTechnician' => ['technicians.manage', 'post', "/technicians/$t/archive", []],
         'deactivateTechnician' => ['technicians.manage', 'post', "/technicians/$t/deactivate", []],
         'reactivateTechnician' => ['technicians.manage', 'post', "/technicians/$t/reactivate", []],
+        'listTechnicianWorkOrders' => ['technicians.view', 'get', "/technicians/$t/work-orders", []],
     ];
 }
 
@@ -112,17 +114,21 @@ test('the Policy is the second line: view follows the scope of technicians.view 
     }
 });
 
-test('the ports: the orders are the null implementation for now, and user administration talks to the profiles through the lifecycle of Workforce', function (): void {
-    expect(app(TechnicianOrderGuard::class))->toBeInstanceOf(NoTechnicianOrders::class)
-        ->and(app(TechnicianOrderGuard::class)->blocking((string) Str::uuid7()))->toBe(['orders' => [], 'total' => 0])
-        ->and(app(TechnicianOrderGuard::class)->activeCounts([(string) Str::uuid7()]))->toBe([])
-        ->and(app(TechnicianLifecycle::class))->toBeInstanceOf(TechnicianProfiles::class);
-});
+test('the ports: the orders come from work_orders, and user administration talks to the profiles through the lifecycle of Workforce', function (): void {
+    $fx = Orders::fixtures($this->a);
+    $profile = Orders::technician($this->a);
+    Orders::inStatus($this->a, $fx, 'assigned', $profile);
+    Orders::inStatus($this->a, $fx, 'completed', $profile);
+    Orders::inStatus($this->a, $fx, 'open');
 
-test('GET /technicians/{id}/work-orders is not implemented yet: it is the only technician operation that stays in the list of the orders package', function (): void {
-    $notImplemented = require base_path('tests/Support/openapi-not-implemented.php');
-    $technicians = array_values(array_filter($notImplemented, fn (string $operation): bool => str_contains(strtolower($operation), 'technician')));
-
-    expect($technicians)->toBe(['listTechnicianWorkOrders']);
-    SignedIn::as($this, $this->a, 'owner')->get('/api/v1/technicians/'.Str::uuid7().'/work-orders')->assertNotFound();
+    $this->a->run(function () use ($profile): void {
+        $guard = app(TechnicianOrderGuard::class);
+        expect($guard)->toBeInstanceOf(OrdersOfTechnicians::class)
+            ->and($guard->blocking((string) Str::uuid7()))->toBe(['orders' => [], 'total' => 0])
+            ->and($guard->activeCounts([(string) Str::uuid7()]))->toBe([])
+            // the order that is done (`completed`) does not stop a deactivation (BR-TEC-03): only assigned to waiting do
+            ->and($guard->blocking($profile)['total'])->toBe(1)->and($guard->blocking($profile)['orders'][0]['status'])->toBe('assigned')
+            ->and($guard->activeCounts([$profile]))->toBe([$profile => 1])
+            ->and(app(TechnicianLifecycle::class))->toBeInstanceOf(TechnicianProfiles::class);
+    });
 });

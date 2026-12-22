@@ -18,6 +18,8 @@ final class NoTechnicianProfiles implements TechnicianLifecycle
         return ['orders' => [], 'total' => 0];
     }
 
+    public function lockProfile(string $userId): void {}
+
     public function deactivateProfile(string $userId): void {}
 
     public function reactivateProfile(string $userId): void {}

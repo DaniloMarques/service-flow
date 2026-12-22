@@ -81,7 +81,7 @@ test('BR-CUS-09: the mask shows the middle and hides the start and the check dig
     $cnpj = DocumentNumber::tryParse('12.345.678/0001-95');
     $alpha = DocumentNumber::tryParse('12ABC34501DE35');
 
-    expect($cpf->masked())->toBe('***.982.247-**')
+    expect($cpf->masked())->toBe('***.***.247-**')
         ->and($cpf->formatted())->toBe('529.982.247-25')
         ->and($cpf->kind)->toBe('cpf')
         ->and($cnpj->masked())->toBe('**.***.678/0001-**')

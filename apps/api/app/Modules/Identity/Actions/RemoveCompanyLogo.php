@@ -29,7 +29,7 @@ final class RemoveCompanyLogo
             $company = Company::query()->lockForUpdate()->findOrFail($this->tenant->id());
             $key = $company->logo_storage_key ?? throw new ProblemException('not_found');
 
-            $company->forceFill(['logo_storage_key' => null, 'logo_content_type' => null])->save();
+            $company->forceFill(['logo_storage_key' => null, 'logo_content_type' => null, 'logo_etag' => null])->save();
             $this->audit->handle('company.settings_updated', (string) $company->getKey(), ['logo' => ['old' => true, 'new' => false]]);
 
             return $key;

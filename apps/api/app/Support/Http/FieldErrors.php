@@ -22,6 +22,8 @@ final class FieldErrors
         'In' => 'invalid_choice',
         'Size' => 'out_of_range',
         'Distinct' => 'duplicate',
+        'AfterOrEqual' => 'out_of_range',
+        'BeforeOrEqual' => 'out_of_range',
     ];
 
     /**

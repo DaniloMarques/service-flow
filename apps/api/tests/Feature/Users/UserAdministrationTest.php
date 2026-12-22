@@ -59,6 +59,8 @@ function technicianLifecycle(array $orders = [], array $profiles = []): object
             return ['orders' => $this->orders[$userId] ?? [], 'total' => count($this->orders[$userId] ?? [])];
         }
 
+        public function lockProfile(string $userId): void {}
+
         public function deactivateProfile(string $userId): void
         {
             $this->deactivated[] = $userId;

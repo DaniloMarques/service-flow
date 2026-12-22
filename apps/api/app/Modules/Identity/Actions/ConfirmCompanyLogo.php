@@ -34,7 +34,7 @@ final class ConfirmCompanyLogo
             $company = Company::query()->lockForUpdate()->findOrFail($this->tenant->id());
             $previousKey = $company->logo_storage_key;
 
-            $company->forceFill(['logo_storage_key' => $logo->key, 'logo_content_type' => $logo->contentType])->save();
+            $company->forceFill(['logo_storage_key' => $logo->key, 'logo_content_type' => $logo->contentType, 'logo_etag' => $logo->etag])->save();
             $this->audit->handle('company.settings_updated', (string) $company->getKey(), ['logo' => ['old' => $previousKey !== null, 'new' => true]]);
 
             return $company;

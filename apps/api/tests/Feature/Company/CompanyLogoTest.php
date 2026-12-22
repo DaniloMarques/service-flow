@@ -2,6 +2,7 @@
 
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Tenancy\Models\Company;
+use GuzzleHttp\Client;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\Browser;
@@ -187,4 +188,76 @@ test('BR-SEC-02: 30 upload URLs per minute per user (here 2)', function (): void
 
     $limited->assertStatus(429);
     OpenApiContract::assertOperation($limited, 'createCompanyLogoUploadUrl', 429);
+});
+
+test('an object written again through the same presigned URL after the confirmation is not delivered (404), and the mismatch is logged without the key', function (): void {
+    $stream = tempnam(sys_get_temp_dir(), 'sf-logo-log-');
+    config(['logging.default' => 'json', 'logging.channels.json.handler_with.stream' => $stream]);
+    $upload = logoUpload($this->owner);
+    $key = keyOf($upload);
+    StorageProbe::put($upload->json('data.url'), png(), 'image/png');
+    $this->owner->post('/api/v1/companies/current/logo/confirm', ['upload_id' => $upload->json('data.upload_id')])->assertOk();
+    $etag = $this->a->run(fn () => Company::query()->first()->logo_etag);
+    expect($etag)->toMatch('/^[0-9a-f]{32}$/');
+    $this->owner->get('/api/v1/companies/current/logo')->assertOk();
+
+    // the same URL is still valid for its 10 minutes: HTML of the same size goes over the verified PNG
+    $html = '<html><script>alert(1)</script>'.str_repeat('h', 2048 - 31);
+    expect(StorageProbe::put($upload->json('data.url'), $html, 'image/png'))->toBe(['status' => 200, 'code' => '']);
+
+    $read = $this->owner->get('/api/v1/companies/current/logo');
+    $read->assertNotFound();
+    OpenApiContract::assertOperation($read, 'getCompanyLogo', 404);
+    expect($read->headers->get('X-Accel-Redirect'))->toBeNull();
+    $log = (string) file_get_contents($stream);
+    @unlink($stream);
+    expect($log)->toContain('files.object.not_intact')->toContain('etag_changed')->toContain($this->a->id())->not->toContain($key)->not->toContain('alert(1)');
+    // the verified ETag of the row did not move, and a new, verified logo is delivered again
+    expect($this->a->run(fn () => Company::query()->first()->logo_etag))->toBe($etag);
+    $second = logoUpload($this->owner);
+    StorageProbe::put($second->json('data.url'), png(), 'image/png');
+    $this->owner->post('/api/v1/companies/current/logo/confirm', ['upload_id' => $second->json('data.upload_id')])->assertOk();
+    $this->owner->get('/api/v1/companies/current/logo')->assertOk();
+});
+
+test('with two different objects written over the key while it is confirmed, the ETag that is kept is always the one of the PNG that was checked', function (): void {
+    config(['serviceflow.rate_limits.api_authenticated_per_user_per_minute' => 100000, 'serviceflow.rate_limits.upload_url_per_user_per_minute' => 100000]);
+    $upload = logoUpload($this->owner);
+    $key = keyOf($upload);
+    $png = png();
+    $html = '<html><script>alert(1)</script>'.str_repeat('h', 2048 - 31);
+    StorageProbe::putObject($key, $png, 'image/png');
+
+    $process = proc_open(
+        [PHP_BINARY, __DIR__.'/../../Support/alternate-puts-worker.php', json_encode(['key' => $key, 'a' => base64_encode($png), 'b' => base64_encode($html), 'until' => microtime(true) + 4.5])],
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        null,
+        array_merge(getenv(), ['APP_ENV' => 'testing']),
+    );
+
+    $confirmed = 0;
+    $refused = 0;
+    $deadline = microtime(true) + 3.0;
+    while (microtime(true) < $deadline) {
+        $response = $this->owner->post('/api/v1/companies/current/logo/confirm', ['upload_id' => $upload->json('data.upload_id')]);
+        if ($response->getStatusCode() === 200) {
+            $confirmed++;
+            // the ETag of the HTML (the object that the check must never seal) is not what the row keeps
+            expect($this->a->run(fn () => Company::query()->first()->logo_etag))->toBe(md5($png), 'the ETag kept is the one of the PNG');
+        } else {
+            $refused++;
+            $response->assertStatus(422);
+        }
+    }
+    $writes = (int) (json_decode((string) stream_get_contents($pipes[1]), true)['writes'] ?? 0);
+    proc_close($process);
+    // The thousands of overwrites leave garbage that the storage engine only collects later, and until it does it may refuse new writes:
+    // ask it to compact now (the master of the engine, on the Compose network; a failure here is not a failure of the test)
+    try {
+        (new Client(['http_errors' => false, 'timeout' => 20]))->get('http://storage:9333/vol/vacuum?garbageThreshold=0.0001');
+    } catch (Throwable) {
+    }
+
+    expect($confirmed + $refused)->toBeGreaterThan(10)->and($confirmed)->toBeGreaterThan(0)->and($writes)->toBeGreaterThan(50);
 });

@@ -5,6 +5,7 @@ use App\Modules\Files\Attachments\AttachmentVerifier;
 use App\Modules\Files\Attachments\FileSignature;
 use App\Modules\Files\Attachments\VerificationOutcome;
 use App\Modules\Files\Jobs\VerifyAttachment;
+use App\Modules\WorkOrders\Support\OrderAttachments;
 use App\Support\Logging\RedactSensitiveContext;
 use App\Support\Queue\QueueProfile;
 use Illuminate\Contracts\Container\Container;
@@ -217,11 +218,10 @@ test('the verifier alone (in process): outcomes and the signatures of the four t
         ->and($tenant->run(fn () => app(AttachmentVerifier::class)->verify('01a28f98-224a-7b58-b6be-b94fd04fa8a5')))->toBe(VerificationOutcome::Skipped);
 });
 
-test('without the proof flag there is no repository: the container refuses to build one (there is no real one yet)', function (): void {
+test('without the proof flag the repository is the one of the real table (work_order_attachments), never the proof table', function (): void {
     config(['serviceflow.files.poc_routes' => false]);
 
-    expect(fn () => app(Container::class)->make(AttachmentRepository::class))
-        ->toThrow(LogicException::class);
+    expect(app(Container::class)->make(AttachmentRepository::class))->toBeInstanceOf(OrderAttachments::class);
 });
 
 test('logs carry neither the storage credentials, nor a signed URL, nor the key of an object', function (): void {

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ForbiddenPage } from "@/features/shell";
+import { TechnicianOrdersCard } from "@/features/work-orders";
 import { ApiError } from "@/shared/api-client";
 import { m } from "@/shared/i18n";
 import { formatPhone } from "@/shared/lib/format";
@@ -107,16 +108,7 @@ function TechnicianProfile({ technician }: { technician: Technician }) {
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="max-lg:order-2 lg:col-span-2">
-          <CardTitle>{m.workforce.historyTitle}</CardTitle>
-          {/* The orders are not listed here yet (`GET /technicians/{id}/work-orders`): the screen does not call it, and says so */}
-          <div className="mt-4 rounded-control border border-dashed border-border-default p-6 text-center">
-            <h3 className="type-label">{m.workforce.historyEmptyTitle}</h3>
-            <p className="mx-auto mt-1 max-w-prose type-body-md text-text-secondary">
-              {m.workforce.historyEmptyBody}
-            </p>
-          </div>
-        </Card>
+        <TechnicianOrdersCard technicianId={technician.id} />
 
         <Card
           className="max-lg:order-1"
@@ -129,7 +121,7 @@ function TechnicianProfile({ technician }: { technician: Technician }) {
               <dt className="type-body-sm text-text-secondary">
                 {m.workforce.phone}
               </dt>
-              <dd className="type-body-md">
+              <dd className="type-body-md [overflow-wrap:anywhere]">
                 {technician.phone ? (
                   formatPhone(technician.phone)
                 ) : (
@@ -143,7 +135,7 @@ function TechnicianProfile({ technician }: { technician: Technician }) {
               <dt className="type-body-sm text-text-secondary">
                 {m.workforce.specialties}
               </dt>
-              <dd className="type-body-md">
+              <dd className="type-body-md [overflow-wrap:anywhere]">
                 {technician.specialties.length > 0 ? (
                   technician.specialties.join(", ")
                 ) : (
@@ -249,7 +241,7 @@ function TechnicianLoader({ id }: { id: string }) {
   return <TechnicianProfile technician={query.data} />;
 }
 
-/** SCR-19 (US-TEC-02 to 05): the profile with its data, the actions of Owner and Administrator, and the history of orders (empty until the orders exist). */
+/** SCR-19 (US-TEC-02 to 05): the profile with its data, the actions of Owner and Administrator, and the history of orders. */
 export function TechnicianDetailPage({ id }: { id: string }) {
   const { can } = useSession();
   return can("technicians.view") ? (

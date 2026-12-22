@@ -10,7 +10,7 @@ RUN_WEB   = $(COMPOSE) run --rm -T web
 ARGS     ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs api-shell web-shell composer artisan npm install test test-api test-web lint lint-api lint-web fmt migrate seed fresh db-roles certs storage-prepare verify-storage verify-delivery check-frontend-secrets verify-auth verify-auth-browser verify-ssr-guard test-e2e e2e-cleanup test-e2e-essential check-log-redaction tokens api-types check-api-secrets check-internal-listener verify-queues queue-failed queue-retry queue-restart schedule-list heartbeat check-docs check-openapi build-web redoc-vendor ci ci-stack verify-all
+.PHONY: help up down ps logs api-shell web-shell composer artisan npm install test test-api test-web lint lint-api lint-web fmt migrate seed fresh db-roles certs storage-prepare verify-storage verify-delivery check-frontend-secrets verify-auth verify-auth-browser verify-ssr-guard test-e2e e2e-fixtures e2e-cleanup test-e2e-essential check-log-redaction tokens api-types check-api-secrets check-internal-listener verify-queues queue-failed queue-retry queue-restart schedule-list heartbeat check-docs check-openapi build-web redoc-vendor ci ci-stack verify-all
 
 help: ## List the available commands
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -140,17 +140,18 @@ check-api-secrets: ## The running api, queue and scheduler hold no superuser, sf
 	done; \
 	echo "api, queue and scheduler environments: no superuser, owner, maintenance or seed credential"
 
-check-log-redaction: ## Requests with a fictitious token, e-mail, search, login return path and document leave none of them in the proxy or web logs
+check-log-redaction: ## Requests with a fictitious token, e-mail, search, login return path and document leave none of them in the proxy or web logs, with and without a session
 	@mark=logcheck$$(date +%s); \
 	for path in "reset-password/$$mark-token?email=$$mark%40example.test" "invitations/$$mark-invite" "invite/$$mark-link" "api/v1/invitations/$$mark-api" "customers?search=$$mark-search" \
 		"login?next=%2Fcustomers%3Fsearch%3D$$mark-next" "customers?document=$$mark-doc&q=$$mark-q" "login?next=%2Fwork-orders%3Fsearch%3D$$mark-next2"; do \
 		$(COMPOSE) exec -T web wget -q -O /dev/null "http://proxy/$$path" 2>/dev/null || true; \
 	done; \
+	$(call RUN_E2E,node /e2e/lib/log-probe.mjs $$mark,--user "$$(id -u):$$(id -g)") || { echo "the probe with a session failed (it needs make up and make seed)"; exit 1; }; \
 	sleep 2; logs=$$($(COMPOSE) logs --no-color --since 2m proxy web 2>&1); \
 	leaks=$$(echo "$$logs" | grep -c "$$mark" || true); \
 	shown=$$(echo "$$logs" | grep -cE 'reset-password/\[redacted\]\?email=\[redacted\]|invitations/\[redacted\]|invite/\[redacted\]|search=\[redacted\]|next=\[redacted\]|document=\[redacted\]' || true); \
-	if [ "$$leaks" != "0" ] || [ "$$shown" -lt 8 ]; then echo "log redaction failed: $$leaks lines with the fictitious values, $$shown redacted lines (8 expected)"; echo "$$logs" | grep "$$mark" | head -5; exit 1; fi; \
-	echo "proxy and web logs: 0 lines with the fictitious token, e-mail, search, return path or document; $$shown redacted lines in the proxy log"
+	if [ "$$leaks" != "0" ] || [ "$$shown" -lt 12 ]; then echo "log redaction failed: $$leaks lines with the fictitious values, $$shown redacted lines (12 expected)"; echo "$$logs" | grep "$$mark" | head -5; exit 1; fi; \
+	echo "proxy and web logs: 0 lines with the fictitious token, e-mail, search, return path or document, with and without a session; $$shown redacted lines in the proxy log"
 
 check-internal-listener: ## The internal listener of the proxy (8081) from the web container: only GET /auth/me, 400 on bad forwarded headers
 	$(COMPOSE) exec -T web node --input-type=module - < infra/tools/check-internal-listener.mjs
@@ -188,17 +189,35 @@ ESSENTIAL_E2E = login, shell|without a session redirects|expired session
 test-e2e-essential: ## The essential end to end flows of the pull request (login, logout, expired session, __Host- in HTTPS): a subset of test-e2e
 	$(MAKE) test-e2e E2E_FILTER='--test-name-pattern="$(ESSENTIAL_E2E)"'
 
-test-e2e: ## End to end flows in a real Chromium: login, shell, logout, expired and revoked sessions, warning, keyboard, responsive
+test-e2e: ## End to end flows in a real Chromium: login, shell, logout, expired and revoked sessions, warning, keyboard, responsive, customers, catalog, work orders
 	@test -f $(CERT_DIR)/localhost.crt || { echo "Run 'make certs' and 'make up' first (HTTPS is part of the proof)."; exit 1; }
 	$(MAKE) seed
+	$(MAKE) e2e-cleanup
+	$(MAKE) e2e-fixtures
 	@rc=0; $(call RUN_E2E,sh -c 'apk add --no-cache chromium font-inter >/dev/null 2>&1 && mkdir -p /tmp/pw && cd /tmp/pw && npm i --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION) >/dev/null 2>&1 && cp -r /e2e /tmp/pw/e2e && node --test --test-concurrency=1 $(E2E_FILTER) e2e/browser/flows.test.mjs',) || rc=$$?; \
 	$(MAKE) e2e-cleanup; exit $$rc
 
-# The invitation, customer and catalog flows create fictitious records (e2e.invite.*@example.test, "E2E Cliente", "E2E Categoria", "E2E Serviço") in company A. The development database must end clean:
-# this removes the person, the link, the invitation, the e-mail outbox rows and the audit events of those invitations. It runs as the
+# The people the flows of the Technician need (a profile for technician.a and a second technician); the orders are made by the flows themselves, through the real workflow.
+# Everything it writes is marked and removed by e2e-cleanup, which `make test-e2e` runs after the flows, whatever their result.
+e2e-fixtures: ## Create the fictitious technician profiles that the work order flows assign orders to (removed by make e2e-cleanup)
+	$(COMPOSE) exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < infra/tools/e2e-fixtures.sql
+
+# The invitation, customer, catalog and work order flows create fictitious records (e2e.invite.*@example.test, "E2E Cliente", "E2E Categoria", "E2E Serviço", their orders) in company A. The development database must end clean:
+# this removes the person, the link, the invitation, the e-mail outbox rows and the audit events of those invitations, the orders and the counter. It runs as the
 # container superuser with the triggers off, because the audit rows are append only for every application role.
-e2e-cleanup: ## Remove the people and invitations that the browser flows created (e2e.invite.*@example.test)
+e2e-cleanup: ## Clean what the browser flows created: people, invitations, orders, their files in the bucket and the e-mails of e2e.invite.*@example.test
+	@# The files of the attachments first (the prefixes come from the orders that are about to go), then the rows
+	@prefixes="$$($(COMPOSE) exec -T postgres sh -c 'psql -At -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < infra/tools/e2e-bucket-prefixes.sql)" && \
+		$(COMPOSE) exec -T -e E2E_PREFIXES="$$prefixes" api php /dev/stdin < infra/tools/e2e-bucket-cleanup.php
 	$(COMPOSE) exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < infra/tools/e2e-cleanup.sql
+	@# Mailpit: only the invitations sent to e2e.invite.* (the search is by recipient and the removal by id)
+	@docker run --rm --network host -e MAILPIT_URL=http://localhost:$$(grep -E '^MAILPIT_UI_PORT=' .env | cut -d= -f2) \
+		-v "$(CURDIR)/infra/tools:/tools:ro" node:24-alpine node /tools/e2e-mailpit-cleanup.mjs
+
+# The storage engine reuses the space of deleted objects only after a vacuum: a run that writes and deletes many objects can fill the 9 volumes of 1 GB
+# of the local engine ("Not enough data nodes found"). This asks the engine to compact now; harmless when there is nothing to do.
+storage-vacuum: ## Ask the local storage engine (SeaweedFS) to reclaim the space of deleted objects
+	$(COMPOSE) exec -T storage wget -q -O - 'http://localhost:9333/vol/vacuum?garbageThreshold=0.0001' >/dev/null && echo "vacuum requested"
 
 tokens: ## Regenerate apps/web/app/tokens.css from docs/design/tokens.json
 	$(RUN_WEB) npm run tokens

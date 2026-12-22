@@ -36,14 +36,26 @@ beforeEach(function (): void {
             $customerId = (string) Str::uuid7();
             DB::insert("insert into customers (id, company_id, type, name, email, created_by) values (?, ?, 'company', 'Cliente semente', 'semente@example.test', ?)", [$customerId, $tenant->id(), $tenant->owner->getKey()]);
             DB::insert("insert into customer_contacts (company_id, customer_id, name, email) values (?, ?, 'Contato', 'contato@example.test')", [$tenant->id(), $customerId]);
-            DB::insert("insert into customer_addresses (company_id, customer_id, label, street, city, state, postal_code) values (?, ?, 'Sede', 'Rua A', 'Sao Paulo', 'SP', '01001000')", [$tenant->id(), $customerId]);
+            $addressId = (string) Str::uuid7();
+            DB::insert("insert into customer_addresses (id, company_id, customer_id, label, street, city, state, postal_code) values (?, ?, ?, 'Sede', 'Rua A', 'Sao Paulo', 'SP', '01001000')", [$addressId, $tenant->id(), $customerId]);
             DB::insert("insert into customer_assets (company_id, customer_id, asset_type) values (?, ?, 'Split')", [$tenant->id(), $customerId]);
             $categoryId = (string) Str::uuid7();
             DB::insert("insert into service_categories (id, company_id, name) values (?, ?, 'Climatização')", [$categoryId, $tenant->id()]);
-            DB::insert("insert into services (company_id, category_id, name) values (?, ?, 'Limpeza semente')", [$tenant->id(), $categoryId]);
+            $serviceId = (string) Str::uuid7();
+            DB::insert("insert into services (id, company_id, category_id, name) values (?, ?, ?, 'Limpeza semente')", [$serviceId, $tenant->id(), $categoryId]);
             $technicianId = (string) Str::uuid7();
             DB::insert('insert into technicians (id, company_id, user_id) values (?, ?, ?)', [$technicianId, $tenant->id(), $tenant->members['technician']->getKey()]);
             DB::insert("insert into technician_specialties (company_id, technician_id, name) values (?, ?, 'Split')", [$tenant->id(), $technicianId]);
+            // an order of the technician, with its assignment and its history (the tables)
+            $orderId = (string) Str::uuid7();
+            DB::insert("insert into work_orders (id, company_id, number_seq, number_year, customer_id, address_id, service_id, technician_id, status, description, estimated_duration_minutes, created_by) values (?, ?, 1, 2026, ?, ?, ?, ?, 'assigned', 'Ordem semente do teste de RLS.', 60, ?)", [$orderId, $tenant->id(), $customerId, $addressId, $serviceId, $technicianId, $tenant->owner->getKey()]);
+            DB::insert('insert into work_order_assignments (company_id, work_order_id, technician_id, assigned_at, assigned_by) values (?, ?, ?, now(), ?)', [$tenant->id(), $orderId, $technicianId, $tenant->owner->getKey()]);
+            DB::insert("insert into work_order_status_history (company_id, work_order_id, transition_code, from_status, to_status, actor_user_id, occurred_at) values (?, ?, 'T01', 'open', 'assigned', ?, now())", [$tenant->id(), $orderId, $tenant->owner->getKey()]);
+            // a comment, an attachment and a material of the order (the tables)
+            DB::insert("insert into work_order_comments (company_id, work_order_id, author_user_id, body) values (?, ?, ?, 'Comentário semente.')", [$tenant->id(), $orderId, $tenant->owner->getKey()]);
+            $attachmentId = (string) Str::uuid7();
+            DB::insert("insert into work_order_attachments (id, company_id, work_order_id, uploaded_by, original_filename, content_type, declared_size_bytes, storage_key) values (?, ?, ?, ?, 'foto.jpg', 'image/jpeg', 100, ?)", [$attachmentId, $tenant->id(), $orderId, $tenant->owner->getKey(), 'companies/'.$tenant->id().'/work-orders/'.$orderId.'/attachments/'.$attachmentId]);
+            DB::insert("insert into work_order_materials (company_id, work_order_id, description, quantity, created_by) values (?, ?, 'Parafuso', 1, ?)", [$tenant->id(), $orderId, $tenant->owner->getKey()]);
             // a second technician user without a profile, for the valid row of `technicians`
             $spare = User::factory()->create();
             DB::insert("insert into company_user (company_id, user_id, role_key) values (?, ?, 'technician')", [$tenant->id(), $spare->getKey()]);
@@ -82,11 +94,17 @@ function validRow(string $table, string $companyId, string $roleId, string $logI
         'services' => ['company_id' => $companyId, 'category_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('service_categories')->value('id')), 'name' => 'Intrusa'],
         'technicians' => ['company_id' => $companyId, 'user_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('company_user')->where('role_key', 'technician')->whereNotIn('user_id', DB::table('technicians')->select('user_id'))->value('user_id'))],
         'technician_specialties' => ['company_id' => $companyId, 'technician_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('technicians')->value('id')), 'name' => 'Intrusa'],
+        'work_orders' => ['company_id' => $companyId, 'number_seq' => 99, 'number_year' => 2026, 'customer_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('customers')->value('id')), 'address_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('customer_addresses')->value('id')), 'service_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('services')->value('id')), 'description' => 'Ordem intrusa de teste.', 'estimated_duration_minutes' => 60, 'created_by' => $userId],
+        'work_order_assignments' => ['company_id' => $companyId, 'work_order_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('work_orders')->value('id')), 'technician_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('technicians')->value('id')), 'assigned_at' => now(), 'assigned_by' => $userId, 'unassigned_at' => now()->addMinute(), 'unassigned_by' => $userId],
+        'work_order_comments' => ['company_id' => $companyId, 'work_order_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('work_orders')->value('id')), 'author_user_id' => $userId, 'body' => 'Comentário intruso.'],
+        'work_order_attachments' => ['company_id' => $companyId, 'work_order_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('work_orders')->value('id')), 'uploaded_by' => $userId, 'original_filename' => 'intruso.jpg', 'content_type' => 'image/jpeg', 'declared_size_bytes' => 100, 'storage_key' => 'companies/'.$companyId.'/work-orders/x/attachments/'.Str::uuid7()],
+        'work_order_materials' => ['company_id' => $companyId, 'work_order_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('work_orders')->value('id')), 'description' => 'Intruso', 'quantity' => 1, 'created_by' => $userId],
+        'work_order_status_history' => ['company_id' => $companyId, 'work_order_id' => app(TenantContext::class)->run($companyId, fn () => DB::table('work_orders')->value('id')), 'transition_code' => 'T04', 'from_status' => 'assigned', 'to_status' => 'open', 'actor_user_id' => $userId, 'occurred_at' => now()],
     };
 }
 
 test('the table list covers every tenant table that exists', function (): void {
-    expect(tenantTables())->toEqualCanonicalizing(['roles', 'company_user', 'role_permissions', 'company_counters', 'audit_logs', 'audit_log_client_data', 'idempotency_keys', 'invitations', 'notifications', 'notification_attempts', 'customers', 'customer_contacts', 'customer_addresses', 'customer_assets', 'service_categories', 'services', 'technicians', 'technician_specialties', 'companies']);
+    expect(tenantTables())->toEqualCanonicalizing(['roles', 'company_user', 'role_permissions', 'company_counters', 'audit_logs', 'audit_log_client_data', 'idempotency_keys', 'invitations', 'notifications', 'notification_attempts', 'customers', 'customer_contacts', 'customer_addresses', 'customer_assets', 'service_categories', 'services', 'technicians', 'technician_specialties', 'work_orders', 'work_order_assignments', 'work_order_status_history', 'work_order_comments', 'work_order_attachments', 'work_order_materials', 'companies']);
 });
 
 test('ISO-33: without a tenant context every tenant table returns zero rows and refuses INSERT', function (): void {
@@ -146,7 +164,7 @@ test('ISO-35: with context A, writing a row of B (INSERT or moving a row by UPDA
     $logId = $this->a->run(fn () => AuditLog::query()->value('id'));
 
     $app->run($this->a->id(), function () use ($roleId, $logId): void {
-        foreach (['roles', 'company_user', 'role_permissions', 'company_counters', 'audit_logs', 'audit_log_client_data', 'idempotency_keys', 'invitations', 'notifications', 'notification_attempts', 'customers', 'customer_contacts', 'customer_addresses', 'customer_assets', 'service_categories', 'services', 'technicians', 'technician_specialties'] as $table) {
+        foreach (['roles', 'company_user', 'role_permissions', 'company_counters', 'audit_logs', 'audit_log_client_data', 'idempotency_keys', 'invitations', 'notifications', 'notification_attempts', 'customers', 'customer_contacts', 'customer_addresses', 'customer_assets', 'service_categories', 'services', 'technicians', 'technician_specialties', 'work_orders', 'work_order_assignments', 'work_order_status_history', 'work_order_comments', 'work_order_attachments', 'work_order_materials'] as $table) {
             $row = validRow($table, $this->b->id(), $roleId, $logId, $this->b->owner->getKey());
             expect(Sql::state(fn () => DB::table($table)->insert($row)))->toBe('42501', "INSERT of a B row into $table");
         }

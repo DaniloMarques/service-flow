@@ -37,6 +37,9 @@ return [
         'invitation_accept_per_ip_per_minute' => (int) env('RATE_INVITE_ACCEPT_IP', 10),
         'invitation_send_per_company_per_hour' => (int) env('RATE_INVITE_SEND_COMPANY', 50),
         'upload_url_per_user_per_minute' => (int) env('RATE_UPLOAD_URL_USER', 30),
+        // Search by CPF/CNPJ: its own and low limit, on top of the general one, so the masked document cannot be guessed digit by digit
+        'customer_search_per_user_per_minute' => (int) env('RATE_CUSTOMER_SEARCH_MINUTE', 10),
+        'customer_search_per_user_per_hour' => (int) env('RATE_CUSTOMER_SEARCH_HOUR', 60),
         'api_authenticated_per_user_per_minute' => (int) env('RATE_API_USER', 120),
         'api_anonymous_per_ip_per_minute' => (int) env('RATE_API_ANON_IP', 60),
     ],
@@ -103,6 +106,15 @@ return [
     'files' => [
         // Proof routes of the delivery. Off by default and ignored in production (FilesServiceProvider::pocAllowed).
         'poc_routes' => (bool) env('FILES_POC_ROUTES', false),
+        // The cleanup of the attachments (BR-WO-42, `attachments:cleanup`): an attachment never confirmed is removed after 24 hours; one confirmed whose
+        // verification never ended is queued again after `stuck_minutes`; an object that no row owns goes after `orphan_grace_minutes`. `batch` caps what one
+        // run of one company does, so the storage engine is not hit with thousands of deletes at once (a deletion rewrites volume space).
+        'cleanup' => [
+            'pending_ttl_hours' => 24,
+            'stuck_minutes' => 60,
+            'orphan_grace_minutes' => 60,
+            'batch' => 200,
+        ],
     ],
 
     // Idempotency-Key (data-model.md 5.2): a key and its stored response live for 24 hours.

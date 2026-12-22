@@ -33,11 +33,13 @@ final class RecordAuditEvent
      * @param  array<string, mixed>  $restrictedChanges  financial fields only
      * @param  CarbonInterface|null  $occurredAt  the instant captured once by the transaction, so that its events and its
      *                                            status history row share it (data-model.md 6.1); now when omitted
+     * @param  string|null  $actorUserId  the author of a fact that a job records on his behalf (the attachment he sent, made available by
+     *                                    the verification); an HTTP request is always its own user
      */
-    public function handle(string $eventType, string $entityId, array $changes = [], array $restrictedChanges = [], ?string $reason = null, ?CarbonInterface $occurredAt = null): AuditLog
+    public function handle(string $eventType, string $entityId, array $changes = [], array $restrictedChanges = [], ?string $reason = null, ?CarbonInterface $occurredAt = null, ?string $actorUserId = null): AuditLog
     {
         $entityType = AuditCatalog::entityType($eventType);
-        $userId = $this->tenant->userId();
+        $userId = $actorUserId ?? $this->tenant->userId();
         $requestId = $this->request->attributes->get('request_id');
 
         return DB::transaction(function () use ($eventType, $entityType, $entityId, $changes, $restrictedChanges, $reason, $occurredAt, $userId, $requestId): AuditLog {

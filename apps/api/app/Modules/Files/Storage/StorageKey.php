@@ -17,11 +17,20 @@ use LogicException;
  */
 final class StorageKey
 {
+    /** The first segment of every key; the cleanup lists the companies that have objects by it. */
+    public const ROOT = 'companies/';
+
     public function __construct(private readonly TenantContext $tenant) {}
 
     public function attachment(string $workOrderId, string $attachmentId): string
     {
         return $this->prefix().'work-orders/'.$this->uuid($workOrderId).'/attachments/'.$this->uuid($attachmentId);
+    }
+
+    /** Where every attachment of the company lives: the cleanup walks it to find the objects that no row owns (BR-WO-42). */
+    public function attachmentsPrefix(): string
+    {
+        return $this->prefix().'work-orders/';
     }
 
     public function branding(string $objectId): string
@@ -45,7 +54,7 @@ final class StorageKey
 
     private function prefix(): string
     {
-        return 'companies/'.$this->tenant->id().'/';
+        return self::ROOT.$this->tenant->id().'/';
     }
 
     private function uuid(string $id): string

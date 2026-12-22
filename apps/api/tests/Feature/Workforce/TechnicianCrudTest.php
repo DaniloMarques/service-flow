@@ -3,13 +3,13 @@
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\CompanyUser;
 use App\Modules\Identity\Models\User;
-use App\Modules\Workforce\Contracts\TechnicianOrderGuard;
 use App\Modules\Workforce\Models\Technician;
 use App\Modules\Workforce\Models\TechnicianSpecialty;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\OpenApiContract;
+use Tests\Support\Orders;
 use Tests\Support\ResetValkey;
 use Tests\Support\SignedIn;
 use Tests\Support\Sql;
@@ -225,25 +225,18 @@ test('the list: the active profiles by default with the name of the user, the st
     unset($ana);
 });
 
-test('active_orders_count comes from the port of the orders, once for the page', function (): void {
+test('active_orders_count comes from the real orders (assigned to waiting), once for the page', function (): void {
     $id = tecMake($this);
-    app()->instance(TechnicianOrderGuard::class, new class($id) implements TechnicianOrderGuard
-    {
-        public function __construct(private string $id) {}
+    $other = tecMake($this, tecUser($this, 'Outro Técnico'));
+    Orders::assignedTo($this->a, $id, 2, 'assigned');
+    Orders::assignedTo($this->a, $id, 1, 'in_progress');
+    Orders::assignedTo($this->a, $id, 1, 'completed');
+    Orders::assignedTo($this->a, $other, 1, 'waiting');
 
-        public function blocking(string $technicianId): array
-        {
-            return ['orders' => [], 'total' => 0];
-        }
+    $list = collect($this->owner->get('/api/v1/technicians')->json('data'))->pluck('active_orders_count', 'id');
 
-        public function activeCounts(array $technicianIds): array
-        {
-            return in_array($this->id, $technicianIds, true) ? [$this->id => 4] : [];
-        }
-    });
-
-    expect($this->owner->get('/api/v1/technicians')->json('data.0.active_orders_count'))->toBe(4)
-        ->and($this->owner->get("/api/v1/technicians/$id")->json('data.active_orders_count'))->toBe(4);
+    expect($list[$id])->toBe(3)->and($list[$other])->toBe(1)
+        ->and($this->owner->get("/api/v1/technicians/$id")->json('data.active_orders_count'))->toBe(3);
 });
 
 test('AC-TEC-04-01 (BR-PER-04): the Technician reads only his own profile (a 404 for another, a list of one); the Dispatcher lists and opens any', function (): void {
