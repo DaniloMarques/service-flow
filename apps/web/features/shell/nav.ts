@@ -144,15 +144,36 @@ export function itemsFor(role: string): NavItem[] {
 export const EXTRA_PLACEHOLDER_ROUTES: Record<
   string,
   { title: string; roles: readonly Role[] }
-> = {
-  "/onboarding": { title: "Configuração inicial", roles: ADMIN },
-};
+> = {};
 
 export type PlaceholderRoute = { title: string; roles: readonly Role[] };
+
+const FIELD: readonly Role[] = [...OFFICE, "technician"];
+
+/**
+ * The inner screens of the MVP that have no page yet: create, edit and detail routes. Order matters:
+ * `/new` is matched before the `[id]` pattern. Whoever builds one of these screens deletes its line here and
+ * adds the page under app/(app); the API stays the real control of who may see what (BR-PER-01).
+ */
+const PLACEHOLDER_PATTERNS: readonly (PlaceholderRoute & {
+  pattern: RegExp;
+})[] = [
+  { pattern: /^\/work-orders\/new$/, title: "Nova ordem", roles: OFFICE },
+  {
+    pattern: /^\/work-orders\/[^/]+\/edit$/,
+    title: "Editar ordem",
+    roles: OFFICE,
+  },
+  { pattern: /^\/work-orders\/[^/]+$/, title: "Ordem", roles: FIELD },
+];
 
 export function findPlaceholder(pathname: string): PlaceholderRoute | null {
   const extra = EXTRA_PLACEHOLDER_ROUTES[pathname];
   if (extra) return extra;
+  const inner = PLACEHOLDER_PATTERNS.find(({ pattern }) =>
+    pattern.test(pathname),
+  );
+  if (inner) return { title: inner.title, roles: inner.roles };
   const item = NAV_ITEMS.find(
     (candidate) => candidate.href.split("?")[0] === pathname,
   );

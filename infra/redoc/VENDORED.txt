@@ -1,0 +1,9 @@
+Redoc standalone bundle, vendored for the local API documentation page (development only).
+
+package:  redoc@3.4.1 (npm, bundles/redoc.standalone.js)
+license:  MIT (see LICENSE)
+sha256:   3854cedacebee5db4ac3cfb44e00d2383d9d191dcf2a2a12cd12f2c905677f15  redoc.standalone.js
+
+Served by the API only when APP_ENV=local, at /api/dev/docs (no CDN, no external request). The file is third party code,
+excluded from the long dash check. To update it: change the version in the Makefile target `redoc-vendor`, run it, and
+copy the new version and sha256 here.

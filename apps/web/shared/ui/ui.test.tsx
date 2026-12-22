@@ -17,6 +17,17 @@ import { Checkbox } from "./checkbox";
 import { Dialog, DialogContent, DialogTrigger } from "./dialog";
 import { FormField } from "./form-field";
 import { Input } from "./input";
+import { Select } from "./select";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./table";
+import { Textarea } from "./textarea";
 import { Skeleton } from "./skeleton";
 import { ToastProvider, useToast } from "./toast";
 
@@ -224,6 +235,74 @@ describe("StatusPage (SCR-23, SCR-24, SCR-25)", () => {
       }),
     ).toBeInTheDocument();
     expect(screen.getByText("Código: abc123")).toBeInTheDocument();
+    await expectNoA11yViolations(container);
+  });
+});
+
+describe("Table, Select and Textarea (primitives)", () => {
+  it("a sortable head is a button inside a scoped header with aria-sort; a plain head has no button", async () => {
+    const onSort = vi.fn();
+    render(
+      <Table>
+        <TableCaption>Clientes</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead
+              sortDirection="descending"
+              onSort={onSort}
+              sortLabel="Ordenar por Nome"
+            >
+              Nome
+            </TableHead>
+            <TableHead>Telefone</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow>
+            <TableCell>Ana</TableCell>
+            <TableCell>(11) 99999-0000</TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>,
+    );
+
+    expect(screen.getByRole("table", { name: "Clientes" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /Nome/ })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+    expect(
+      screen.getByRole("columnheader", { name: "Telefone" }),
+    ).not.toHaveAttribute("aria-sort");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Ordenar por Nome" }),
+    );
+    expect(onSort).toHaveBeenCalledOnce();
+  });
+
+  it("Select is the native element with its label, Textarea keeps its minimum height", async () => {
+    const { container } = render(
+      <>
+        <FormField label="Papel">
+          {(control) => (
+            <Select {...control} defaultValue="technician">
+              <option value="administrator">Administrador</option>
+              <option value="technician">Técnico</option>
+            </Select>
+          )}
+        </FormField>
+        <FormField label="Observação" optional>
+          {(control) => <Textarea {...control} />}
+        </FormField>
+      </>,
+    );
+
+    expect(screen.getByRole("combobox", { name: /Papel/ })).toHaveValue(
+      "technician",
+    );
+    expect(
+      screen.getByRole("textbox", { name: /Observação/ }).className,
+    ).toContain("min-h-24");
     await expectNoA11yViolations(container);
   });
 });

@@ -40,6 +40,14 @@ final class LoginThrottle
         }
     }
 
+    /** Seconds the pair is still locked for, or null when it is not (the same lock the login route answers 429 for). */
+    public function lockedFor(string $email, string $ip): ?int
+    {
+        $key = self::lockKey(self::pair($email, $ip));
+
+        return RateLimiter::attempts($key) > 0 ? max(1, RateLimiter::availableIn($key)) : null;
+    }
+
     public function succeeded(string $email, string $ip): void
     {
         RateLimiter::clear(self::failureKey(self::pair($email, $ip)));

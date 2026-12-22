@@ -7,6 +7,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Models\Company;
 use App\Modules\Tenancy\TenantContext;
 use Closure;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -47,14 +48,23 @@ final class Tenant
     {
         return $this->members[$role] ??= $this->run(function () use ($role): User {
             $user = User::factory()->create();
-            // customers does not exist before MVP/5: a customer link only needs some customer_id (no FK yet).
+            // A portal link points at a customer of the company (foreign key of the customers migration).
             CompanyUser::query()->create([
                 'user_id' => $user->getKey(),
                 'role_key' => $role,
-                'customer_id' => $role === 'customer' ? (string) Str::uuid7() : null,
+                'customer_id' => $role === 'customer' ? $this->makeCustomer() : null,
             ]);
 
             return $user;
         });
+    }
+
+    /** A minimal customer of the company, made as its owner; the id. */
+    private function makeCustomer(): string
+    {
+        $id = (string) Str::uuid7();
+        DB::insert("insert into customers (id, company_id, type, name, email, created_by) values (?, ?, 'company', 'Cliente do portal', 'portal@example.test', ?)", [$id, $this->id(), $this->owner->getKey()]);
+
+        return $id;
     }
 }

@@ -15,9 +15,9 @@ final class Cleanup
     {
         $owner = DB::connection('pgsql_owner');
 
-        $owner->unprepared('DROP TABLE IF EXISTS tests_attachments, tests_idempotency_keys, tests_work_orders');
+        $owner->unprepared('DROP TABLE IF EXISTS tests_attachments, tests_work_orders, tests_list_items');
         $owner->unprepared(
-            'TRUNCATE audit_log_client_data, audit_logs, company_counters, role_permissions, company_user, roles, companies, user_remember_tokens, users, failed_jobs',
+            'TRUNCATE technician_specialties, technicians, services, service_categories, customer_assets, customer_addresses, customer_contacts, customers, audit_log_client_data, audit_logs, idempotency_keys, notification_attempts, notifications, invitations, company_counters, role_permissions, company_user, roles, companies, user_remember_tokens, users, failed_jobs',
         );
     }
 }

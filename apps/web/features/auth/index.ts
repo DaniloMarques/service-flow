@@ -5,3 +5,4 @@ export { ForgotPasswordForm } from "./forgot-password-form";
 export { ResetPasswordForm } from "./reset-password-form";
 export { logout } from "./api";
 export { useLogout } from "./use-logout";
+export { AuthCard } from "./auth-card";

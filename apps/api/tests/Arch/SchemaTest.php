@@ -63,7 +63,11 @@ test('ARQ-02: every foreign key between tenant tables is composite with company_
         expect(pgArray($fk->cols))->toContain('company_id')
             ->and(pgArray($fk->refcols))->toContain('company_id');
     }
-    expect($checked)->toBe(5);
+    // company_user x3 (roles, invited_by, deactivated_by), role_permissions, audit_log_client_data, idempotency_keys (company_user),
+    // invitations x2 (roles, created_by), notifications (recipient), notification_attempts (notifications), customers (created_by),
+    // the three parts of a customer (customer), the installation address of the equipment, company_user.customer_id,
+    // services (category), technicians (company_user), technician_specialties (technician)
+    expect($checked)->toBe(19);
 
     $uniques = DB::select(<<<'SQL'
         select t.relname as tbl, i.relname as idx,
@@ -72,8 +76,12 @@ test('ARQ-02: every foreign key between tenant tables is composite with company_
         where x.indisunique and not x.indisprimary and t.relnamespace = 'public'::regnamespace and t.relname !~ '^tests_'
         SQL);
 
+    // The one global unique of a tenant table: the public acceptance of an invitation finds the row by the hash of its token,
+    // before any tenant is known (data-model.md 7.8).
+    $globalUniques = ['invitations_token_hash_unique'];
+
     foreach ($uniques as $unique) {
-        if (in_array($unique->tbl, $tenant, true)) {
+        if (in_array($unique->tbl, $tenant, true) && ! in_array($unique->idx, $globalUniques, true)) {
             expect(pgArray($unique->cols))->toContain('company_id');
         }
     }
@@ -100,10 +108,11 @@ test('global tables stay without RLS and the list matches data-model.md 4.2', fu
     }
 });
 
-test('the tables of later versions do not exist yet (data-model.md 4.1)', function (): void {
+test('only the tables of the finished packages exist: the rest of phases 4 to 7 is not created yet (data-model.md 4.1)', function (): void {
+    // MVP tables created so far. A new table moves from $future to here.
+    $createdInPhase4 = ['idempotency_keys', 'invitations', 'notifications', 'notification_attempts', 'customers', 'customer_contacts', 'customer_addresses', 'customer_assets', 'service_categories', 'services', 'technicians', 'technician_specialties'];
+
     $future = [
-        'invitations', 'idempotency_keys', 'notifications', 'notification_attempts', 'customers', 'customer_contacts',
-        'customer_addresses', 'customer_assets', 'service_categories', 'services', 'technicians', 'technician_specialties',
         'work_orders', 'work_order_assignments', 'work_order_status_history', 'work_order_comments', 'work_order_attachments',
         'work_order_materials', 'company_settings', 'teams', 'team_members', 'working_hours', 'availability_blocks', 'quotes',
         'quote_items', 'quote_approvals', 'payments', 'notification_preferences', 'customer_attachments', 'report_exports',
@@ -114,7 +123,8 @@ test('the tables of later versions do not exist yet (data-model.md 4.1)', functi
 
     expect(array_values(array_intersect($future, publicTables())))->toBe([]);
 
-    $expected = ['audit_log_client_data', 'audit_logs', 'companies', 'company_counters', 'company_user', 'failed_jobs', 'migrations', 'password_reset_tokens', 'permissions', 'role_permissions', 'roles', 'user_remember_tokens', 'users'];
+    $expected = array_merge($createdInPhase4, ['audit_log_client_data', 'audit_logs', 'companies', 'company_counters', 'company_user', 'failed_jobs', 'migrations', 'password_reset_tokens', 'permissions', 'role_permissions', 'roles', 'user_remember_tokens', 'users']);
+    sort($expected);
     expect(publicTables())->toBe($expected);
 });
 

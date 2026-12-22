@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 
 import { expireSessionOf, launch, newSession, signInThroughTheForm, signOut } from "../lib/browser.mjs";
-import { env, resetLimiter, schemes, users } from "../lib/stack.mjs";
+import { env, mailTo, resetLimiter, schemes, users } from "../lib/stack.mjs";
 
 let browser;
 const open = [];
@@ -31,6 +31,27 @@ afterEach(async () => {
     assert.deepEqual(problems, [], "the browser reported errors");
   }
 });
+
+
+// A valid CNPJ for the run (alphanumeric): the check digits are the modulus 11 of the Receita Federal, ASCII minus 48, weights
+// 2 to 9 from the right. A new number per run keeps the test independent of what an earlier run left in the database.
+function randomCnpj() {
+  const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  let base = "";
+  for (let i = 0; i < 12; i += 1) base += chars[Math.floor(Math.random() * chars.length)];
+  for (const length of [12, 13]) {
+    let sum = 0;
+    let weight = 2;
+    for (let i = length - 1; i >= 0; i -= 1) {
+      sum += (base.charCodeAt(i) - 48) * weight;
+      weight = weight === 9 ? 2 : weight + 1;
+    }
+    base += sum % 11 < 2 ? 0 : 11 - (sum % 11);
+  }
+  return base;
+}
+
+const formatCnpj = (c) => `${c.slice(0, 2)}.${c.slice(2, 5)}.${c.slice(5, 8)}/${c.slice(8, 12)}-${c.slice(12)}`;
 
 const path = (page) => new URL(page.url()).pathname + new URL(page.url()).search;
 
@@ -307,6 +328,260 @@ describe("browser flows (HTTP only)", { timeout: 120_000 }, () => {
     assert.equal(await drawer.getByRole("link", { name: "Usuários" }).count(), 1);
     await page.keyboard.press("Escape");
     await drawer.waitFor({ state: "detached" });
+  });
+
+  test("the Owner invites a person, the e-mail reaches Mailpit, the person accepts the link and signs in (E2E 5, US-TEN-06 and 07)", async () => {
+    // Fictitious person, one address per run; `make e2e-cleanup` removes what this test leaves in the database
+    const email = `e2e.invite.${Date.now()}@example.test`;
+    const password = "uma frase longa e unica para o E2E 2026";
+    const owner = await session(base);
+
+    await signInThroughTheForm(owner.page, base, users.ownerA);
+    await owner.page.waitForURL("**/dashboard");
+    await owner.page.getByRole("link", { name: "Usuários" }).click();
+    await owner.page.waitForURL("**/settings/users");
+    await owner.page.getByRole("heading", { level: 1, name: "Usuários e permissões" }).waitFor();
+
+    await owner.page.getByRole("button", { name: "Convidar usuário" }).click();
+    const dialog = owner.page.getByRole("dialog", { name: "Convidar usuário" });
+    await dialog.getByLabel("E-mail").fill(email);
+    await dialog.getByLabel("Papel").selectOption("technician");
+    await dialog.getByRole("button", { name: "Enviar convite" }).click();
+    await owner.page.getByText("Convite enviado").waitFor();
+
+    // the e-mail leaves through the queue (outbox, worker, SMTP) and reaches Mailpit with the link
+    const mail = await mailTo(email);
+    assert.deepEqual(mail.to, [email]);
+    assert.match(mail.subject, /Você foi convidado para Empresa Demo A/);
+    assert.doesNotMatch(mail.subject, /Demonstração/);
+    const link = mail.text.match(/\/invite\/([A-Za-z0-9_-]{43})/);
+    assert.ok(link, "the e-mail carries the invitation link");
+
+    // the invited person opens it in another browser, with no session
+    const guest = await session(base);
+    await guest.page.goto(new URL(link[0], base).href);
+    await guest.page.getByRole("heading", { level: 1, name: "Você foi convidado para Empresa Demo A" }).waitFor();
+    assert.equal(await guest.page.getByText("Papel: Técnico").count(), 1);
+    await guest.page.getByLabel("Seu nome").fill("Pessoa Convidada E2E");
+    await guest.page.getByLabel("Senha", { exact: true }).fill(password);
+    await guest.page.getByRole("button", { name: "Aceitar e entrar" }).click();
+
+    // a technician starts at "Minhas ordens" and has no menu for settings
+    await guest.page.waitForURL("**/my-work");
+    await guest.page.getByRole("heading", { level: 1, name: "Minhas ordens" }).waitFor();
+    assert.equal(await guest.page.getByRole("link", { name: "Usuários" }).count(), 0);
+    const guestCookies = await guest.context.cookies();
+    assert.equal(guestCookies.some((c) => /session|remember/i.test(c.name) && !c.httpOnly), false);
+
+    // the link is spent: another visitor finds the same card for any dead link
+    const late = await session(base);
+    await late.page.goto(new URL(link[0], base).href);
+    await late.page.getByRole("heading", { level: 1, name: "Este convite não é mais válido" }).waitFor();
+
+    // the Owner sees the invitation accepted and the person in the list
+    await owner.page.reload();
+    await owner.page.getByRole("tab", { name: "Convites" }).click();
+    const row = owner.page.getByRole("row").filter({ hasText: email });
+    await row.getByText("Aceito").waitFor();
+    await owner.page.getByRole("tab", { name: "Usuários" }).click();
+    await owner.page.getByRole("row").filter({ hasText: "Pessoa Convidada E2E" }).waitFor();
+  });
+
+  test("the Owner registers a business with a contact, an address and equipment, finds it by name and by document, and reveals the document (E2E 3, US-CUS-01 to 09)", async () => {
+    // Fictitious customer, one name per run; `make e2e-cleanup` removes what this test leaves in the database
+    const stamp = Date.now();
+    const name = `E2E Cliente ${stamp} Ltda`;
+    const cnpj = randomCnpj();
+    const masked = `**.***.${cnpj.slice(5, 8)}/${cnpj.slice(8, 12)}-**`;
+    const owner = await session(base);
+
+    await signInThroughTheForm(owner.page, base, users.ownerA);
+    await owner.page.waitForURL("**/dashboard");
+    await owner.page.getByRole("link", { name: "Clientes" }).click();
+    await owner.page.waitForURL("**/customers");
+    await owner.page.getByRole("heading", { level: 1, name: "Clientes" }).waitFor();
+    await owner.page.getByRole("link", { name: "Novo cliente" }).first().click();
+    await owner.page.waitForURL("**/customers/new");
+
+    // the form: a business, a CNPJ with letters typed in lower case (the mask upper-cases it), contact and main address
+    await owner.page.getByRole("radio", { name: "Pessoa jurídica" }).check();
+    await owner.page.getByLabel("Razão social").fill(name);
+    await owner.page.getByLabel(/Nome fantasia/).fill(`E2E ${stamp}`);
+    await owner.page.getByLabel(/CNPJ/).pressSequentially(cnpj.toLowerCase());
+    assert.equal(await owner.page.getByLabel(/CNPJ/).inputValue(), formatCnpj(cnpj));
+    await owner.page.getByLabel("E-mail").fill(`e2e.cliente.${stamp}@example.test`);
+    await owner.page.getByLabel("Telefone").fill("(11) 99999-0000");
+    await owner.page.getByLabel("CEP").fill("01310-100");
+    await owner.page.getByLabel("Logradouro").fill("Avenida Paulista");
+    await owner.page.getByLabel("Número").fill("1000");
+    await owner.page.getByLabel("Cidade").fill("São Paulo");
+    await owner.page.getByLabel("UF").selectOption("SP");
+    await owner.page.getByRole("button", { name: "Salvar cliente" }).click();
+
+    // the detail: the document is masked, the address is the primary one
+    await owner.page.waitForURL(/\/customers\/[0-9a-f-]{36}$/);
+    await owner.page.getByRole("heading", { level: 1, name }).waitFor();
+    assert.equal(await owner.page.getByTestId("document-value").innerText(), masked);
+    await owner.page.getByText(/Avenida Paulista, 1000, São Paulo - SP, 01310-100/).waitFor();
+    const detailPath = new URL(owner.page.url()).pathname;
+    assert.ok(!owner.page.url().includes(cnpj), "the document is not in the address of the page");
+
+    // a second contact and a piece of equipment, in their dialogs
+    await owner.page.getByRole("button", { name: "Adicionar contato" }).click();
+    const contact = owner.page.getByRole("dialog", { name: "Adicionar contato" });
+    await contact.getByLabel("Nome").fill("Contato E2E");
+    await contact.getByLabel(/Cargo ou relação/).fill("Zelador");
+    await contact.getByLabel(/Telefone/).fill("(11) 95555-4444");
+    await contact.getByRole("button", { name: "Salvar" }).click();
+    await owner.page.getByText("Contato salvo").waitFor();
+    await owner.page.getByText("Contato E2E").waitFor();
+
+    await owner.page.getByRole("button", { name: "Adicionar equipamento" }).click();
+    const asset = owner.page.getByRole("dialog", { name: "Adicionar equipamento" });
+    await asset.getByLabel("Tipo").fill("Split 18.000 BTU E2E");
+    await asset.getByLabel(/Número de série/).fill(`E2E-${stamp}`);
+    await asset.getByRole("button", { name: "Salvar" }).click();
+    await owner.page.getByText("Equipamento salvo").waitFor();
+    await owner.page.getByText("Split 18.000 BTU E2E").waitFor();
+
+    // the empty history says why it is empty, in words
+    await owner.page.getByRole("heading", { name: "Nenhuma ordem" }).waitFor();
+
+    // reveal and hide the document: the clear value is on the screen only while revealed
+    await owner.page.getByRole("button", { name: "Revelar CNPJ" }).click();
+    await owner.page.waitForFunction((value) => document.querySelector("[data-testid=document-value]")?.textContent === value, formatCnpj(cnpj));
+    await owner.page.getByRole("button", { name: "Ocultar CNPJ" }).click();
+    assert.equal(await owner.page.getByTestId("document-value").innerText(), masked);
+
+    // the list finds it by a part of the name, and the row opens the detail
+    await owner.page.getByRole("link", { name: "Clientes" }).first().click();
+    await owner.page.waitForURL("**/customers");
+    await owner.page.getByRole("searchbox", { name: "Buscar clientes" }).fill(`cliente ${stamp}`);
+    await owner.page.keyboard.press("Enter");
+    const row = owner.page.getByRole("row").filter({ hasText: name });
+    await row.waitFor();
+    assert.equal(await owner.page.getByRole("row").count(), 2, "the header and the one customer");
+    await row.getByRole("link", { name }).click();
+    await owner.page.waitForURL(`**${detailPath}`);
+
+    // the exact search by document: the number is typed, goes in a POST body, and is in no address of the page
+    await owner.page.getByRole("link", { name: "Clientes" }).first().click();
+    await owner.page.waitForURL("**/customers");
+    const requests = [];
+    owner.page.on("request", (request) => requests.push(request.url()));
+    await owner.page.getByRole("searchbox", { name: "Buscar clientes" }).fill(formatCnpj(cnpj));
+    await owner.page.keyboard.press("Enter");
+    await owner.page.getByText("Busca por documento", { exact: true }).waitFor();
+    await owner.page.getByRole("row").filter({ hasText: name }).waitFor();
+    assert.ok(!owner.page.url().includes(cnpj.slice(0, 8)), "the page address has no part of the document");
+    assert.deepEqual(requests.filter((url) => url.includes(cnpj) || url.includes(encodeURIComponent(formatCnpj(cnpj)))), []);
+  });
+
+  test("the Owner creates a category and a service, invites a Technician and creates the technician profile (E2E 4 and 5, US-SVC-01, US-SVC-02, US-TEC-01)", async () => {
+    // Fictitious records, one name per run; `make e2e-cleanup` removes what this test leaves in the database
+    const stamp = Date.now();
+    const category = `E2E Categoria ${stamp}`;
+    const service = `E2E Serviço ${stamp}`;
+    const email = `e2e.invite.${stamp}@example.test`;
+    const person = `Técnico E2E ${stamp}`;
+    const password = "uma frase longa e unica para o E2E 2026";
+    const owner = await session(base);
+
+    await signInThroughTheForm(owner.page, base, users.ownerA);
+    await owner.page.waitForURL("**/dashboard");
+
+    // the catalog: a category, then a service in it with a duration and a reference price
+    await owner.page.getByRole("link", { name: "Serviços" }).click();
+    await owner.page.waitForURL("**/services");
+    await owner.page.getByRole("heading", { level: 1, name: "Serviços" }).waitFor();
+    await owner.page.getByRole("button", { name: "Adicionar categoria" }).click();
+    const categoryDialog = owner.page.getByRole("dialog", { name: "Nova categoria" });
+    await categoryDialog.getByLabel("Nome da categoria").fill(category);
+    await categoryDialog.getByRole("button", { name: "Salvar" }).click();
+    await owner.page.getByText("Categoria salva").waitFor();
+    const panel = owner.page.getByRole("region", { name: "Categorias" });
+    await panel.getByText(category).waitFor();
+
+    // the same name in another case is a 409 shown on the field
+    await owner.page.getByRole("button", { name: "Adicionar categoria" }).click();
+    const again = owner.page.getByRole("dialog", { name: "Nova categoria" });
+    await again.getByLabel("Nome da categoria").fill(category.toLowerCase());
+    await again.getByRole("button", { name: "Salvar" }).click();
+    await again.getByText("Já existe uma categoria com este nome.").first().waitFor();
+    await again.getByRole("button", { name: "Voltar" }).click();
+
+    await owner.page.getByRole("button", { name: "Novo serviço" }).first().click();
+    const serviceDialog = owner.page.getByRole("dialog", { name: "Novo serviço" });
+    await serviceDialog.getByLabel("Categoria").selectOption({ label: category });
+    await serviceDialog.getByLabel("Nome").fill(service);
+    await serviceDialog.getByLabel(/Duração/).fill("90");
+    await serviceDialog.getByLabel(/Preço de referência/).fill("180,50");
+    await serviceDialog.getByLabel(/Instruções/).fill("Levar a bomba de lavagem.");
+    await serviceDialog.getByRole("button", { name: "Salvar" }).click();
+    await owner.page.getByText("Serviço salvo").waitFor();
+    const serviceRow = owner.page.getByRole("row").filter({ hasText: service });
+    await serviceRow.getByText("90 min").waitFor();
+    await serviceRow.getByText(/180,50/).waitFor();
+
+    // the Owner invites a person with the role Technician, who accepts the link (the flow of the invitation test)
+    await owner.page.getByRole("link", { name: "Usuários" }).click();
+    await owner.page.waitForURL("**/settings/users");
+    await owner.page.getByRole("button", { name: "Convidar usuário" }).click();
+    const invite = owner.page.getByRole("dialog", { name: "Convidar usuário" });
+    await invite.getByLabel("E-mail").fill(email);
+    await invite.getByLabel("Papel").selectOption("technician");
+    await invite.getByRole("button", { name: "Enviar convite" }).click();
+    await owner.page.getByText("Convite enviado").waitFor();
+    const mail = await mailTo(email);
+    const link = mail.text.match(/\/invite\/([A-Za-z0-9_-]{43})/);
+    assert.ok(link, "the e-mail carries the invitation link");
+    const guest = await session(base);
+    await guest.page.goto(new URL(link[0], base).href);
+    await guest.page.getByLabel("Seu nome").fill(person);
+    await guest.page.getByLabel("Senha", { exact: true }).fill(password);
+    await guest.page.getByRole("button", { name: "Aceitar e entrar" }).click();
+    await guest.page.waitForURL("**/my-work");
+
+    // the technician list: the user with the role and no profile is offered, and the profile is created
+    await owner.page.getByRole("link", { name: "Técnicos" }).click();
+    await owner.page.waitForURL("**/technicians");
+    await owner.page.getByRole("heading", { level: 1, name: "Técnicos" }).waitFor();
+    await owner.page.getByText(/ainda não (tem|têm) perfil/).first().waitFor();
+    await owner.page.getByRole("button", { name: "Novo técnico" }).click();
+    const technician = owner.page.getByRole("dialog", { name: "Novo técnico" });
+    await technician.getByLabel("Usuário").selectOption({ label: person });
+    await technician.getByLabel(/Telefone/).fill("(11) 97777-6666");
+    await technician.getByLabel("Especialidades (opcional)").fill("Split");
+    await owner.page.keyboard.press("Enter");
+    await technician.getByLabel("Especialidades (opcional)").fill("Chiller");
+    await owner.page.keyboard.press("Enter");
+    await technician.getByRole("button", { name: "Remover Split" }).waitFor();
+    await technician.getByRole("button", { name: "Salvar" }).click();
+    await owner.page.getByText("Perfil de técnico criado").waitFor();
+
+    // the row has the phone, the specialties and the status; the person is no longer offered
+    const row = owner.page.getByRole("row").filter({ hasText: person });
+    await row.getByText("(11) 97777-6666").waitFor();
+    await row.getByText("Split, Chiller").waitFor();
+    await row.getByText("Ativo").waitFor();
+    await row.getByRole("link", { name: person }).click();
+
+    // the profile: data and the explanatory empty history, then the status is changed and back
+    await owner.page.getByRole("heading", { level: 1, name: person }).waitFor();
+    await owner.page.getByRole("heading", { name: "Nenhuma ordem atendida" }).waitFor();
+    await owner.page.getByRole("button", { name: "Mais ações" }).click();
+    await owner.page.getByRole("menuitem", { name: "Desativar" }).click();
+    const confirm = owner.page.getByRole("alertdialog", { name: `Desativar ${person}?` });
+    await confirm.getByRole("button", { name: "Desativar técnico" }).click();
+    await owner.page.getByText("Técnico desativado").waitFor();
+    await owner.page.getByText(/Técnico inativo: não recebe novas ordens/).waitFor();
+    // the deactivated technician has lost the login: the session of the guest ends at the next request
+    await guest.page.reload();
+    await guest.page.waitForURL(/\/session-revoked/);
+    await owner.page.getByRole("button", { name: "Mais ações" }).click();
+    await owner.page.getByRole("menuitem", { name: "Reativar" }).click();
+    await owner.page.getByRole("alertdialog", { name: `Reativar ${person}?` }).getByRole("button", { name: "Reativar técnico" }).click();
+    await owner.page.getByText("Técnico reativado").waitFor();
   });
 
   test("the login at 320 px keeps every control reachable and 44 px high", async () => {

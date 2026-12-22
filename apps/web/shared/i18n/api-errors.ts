@@ -15,6 +15,14 @@ const FIELD_MESSAGES: Record<string, string> = {
     "Esta senha apareceu em vazamentos conhecidos. Escolha outra.",
   current_password_invalid: "A senha atual está incorreta.",
   field_not_allowed: "Este campo não pode ser enviado.",
+  document_invalid: m.customers.documentInvalid,
+  document_type_mismatch:
+    "O tipo do documento não corresponde ao tipo do cliente.",
+  contact_required: m.customers.contactRequired,
+  primary_required: m.customers.primaryRequired,
+  primary_replacement_required: "Escolha outro contato como principal.",
+  invalid_reference: "A referência escolhida não existe ou não pode ser usada.",
+  duplicate: "Este valor está repetido.",
 };
 
 export function fieldMessage(code: string, fallback: string): string {

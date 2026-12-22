@@ -49,6 +49,9 @@ final class RateLimits
         // After the session: keyed by user (and by company for invitations, evaluated once the tenant exists).
         RateLimiter::for('api-authenticated', fn (Request $request): Limit => Limit::perMinute(self::cfg('api_authenticated_per_user_per_minute'))->by('user:'.($request->user()?->getAuthIdentifier() ?? $request->ip())));
 
+        // Logo upload URL and confirmation (BR-SEC-02), on top of the general limit of the user
+        RateLimiter::for('upload-url', fn (Request $request): Limit => Limit::perMinute(self::cfg('upload_url_per_user_per_minute'))->by('upload-url:user:'.($request->user()?->getAuthIdentifier() ?? $request->ip())));
+
         RateLimiter::for('invitation-send', fn (Request $request): Limit => Limit::perHour(self::cfg('invitation_send_per_company_per_hour'))->by('invite-send:company:'.app(TenantContext::class)->idOrNull()));
     }
 

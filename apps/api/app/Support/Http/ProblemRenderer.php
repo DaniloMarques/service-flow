@@ -39,7 +39,9 @@ final class ProblemRenderer
             ]),
             $e instanceof AuthenticationException => Problem::for($request, self::authFailureCode($request)),
             $e instanceof TokenMismatchException => Problem::for($request, 'csrf_token_mismatch'),
-            $e instanceof AuthorizationException, $e instanceof AccessDeniedHttpException => Problem::for($request, 'forbidden'),
+            // The framework turns an AuthorizationException into an AccessDeniedHttpException before the renderers run, and keeps it as `previous`
+            $e instanceof AuthorizationException => Problem::for($request, self::deniedCode($e)),
+            $e instanceof AccessDeniedHttpException => Problem::for($request, $e->getPrevious() instanceof AuthorizationException ? self::deniedCode($e->getPrevious()) : 'forbidden'),
             $e instanceof ModelNotFoundException, $e instanceof NotFoundHttpException => Problem::for($request, 'not_found'),
             $e instanceof MethodNotAllowedHttpException => Problem::for($request, 'method_not_allowed', [], ['Allow' => (string) ($e->getHeaders()['Allow'] ?? '')]),
             $e instanceof PostTooLargeException => Problem::for($request, 'payload_too_large'),
@@ -47,6 +49,19 @@ final class ProblemRenderer
             $e instanceof HttpExceptionInterface => self::fromHttpStatus($request, $e),
             default => Problem::for($request, 'internal_error'),
         };
+    }
+
+    /**
+     * A Policy may deny with the code of the contract (`Response::deny('', 'owner_protected')`): it is the 403 problem of that
+     * code. Any other denial, or a code that is not a 403 of the catalog, is the plain `forbidden`.
+     */
+    private static function deniedCode(AuthorizationException $e): string
+    {
+        // A bare `throw new AuthorizationException` has no response, although the docblock of the framework says it always does.
+        // @phpstan-ignore nullsafe.neverNull
+        $code = $e->response()?->code();
+
+        return is_string($code) && ProblemCatalog::status($code) === 403 ? $code : 'forbidden';
     }
 
     /** 401 code chosen by the session middleware: session_expired, session_revoked or plain unauthenticated. */

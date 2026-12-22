@@ -2,17 +2,18 @@
 
 use App\Modules\Tenancy\Actions\NextCounterValue;
 use App\Modules\Tenancy\TenantContext;
+use App\Support\Http\ProblemException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\Cleanup;
-use Tests\Support\FakeWorkOrders;
-use Tests\Support\IdempotencyKeyReuse;
 use Tests\Support\ParallelWorkers;
+use Tests\Support\StandInWorkOrders;
 use Tests\Support\Tenant;
 use Tests\Support\Tenants;
 use Tests\Support\TestTables;
 
-// Concurrency: real connections, real processes, no per-test transaction.
+// Concurrency: real connections, real processes, no per-test transaction. The idempotency is the production
+// RunIdempotently over the real idempotency_keys table; only the work order row is a stand-in (tests_work_orders) for now.
 
 beforeEach(function (): void {
     Cleanup::all();
@@ -119,19 +120,19 @@ test('the same Idempotency-Key sent at once by 10 processes creates one order an
 
     expect((int) g06Rows('select count(*) c from tests_work_orders')[0]->c)->toBe(1)
         ->and(g06Counter($this->a))->toBe(1)
-        ->and((int) g06Rows('select count(*) c from tests_idempotency_keys')[0]->c)->toBe(1);
+        ->and((int) g06Rows('select count(*) c from idempotency_keys')[0]->c)->toBe(1);
 })->group('concurrency');
 
 test('same key and same payload replays the original order; same key with another payload is rejected (ISO-78)', function (): void {
-    $first = FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k1', 'payload one');
-    $again = FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k1', 'payload one');
+    $first = StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k1', 'payload one');
+    $again = StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k1', 'payload one');
 
     expect($first['replayed'])->toBeFalse()
         ->and($again['replayed'])->toBeTrue()
         ->and($again['body'])->toBe($first['body']);
 
-    expect(fn () => FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k1', 'payload two'))
-        ->toThrow(IdempotencyKeyReuse::class);
+    expect(fn () => StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k1', 'payload two'))
+        ->toThrow(fn (ProblemException $e) => expect($e->problemCode)->toBe('idempotency_key_reuse'));
 
     expect((int) g06Rows('select count(*) c from tests_work_orders')[0]->c)->toBe(1);
 })->group('concurrency');
@@ -139,9 +140,9 @@ test('same key and same payload replays the original order; same key with anothe
 test('ISO-77: the same key used in two companies, or by two users of one company, makes distinct orders', function (): void {
     $colleague = $this->a->addMember('dispatcher');
 
-    $inA = FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'shared-key', 'p');
-    $inB = FakeWorkOrders::create($this->b->id(), $this->b->owner->getKey(), 'shared-key', 'p');
-    $byColleague = FakeWorkOrders::create($this->a->id(), $colleague->getKey(), 'shared-key', 'p');
+    $inA = StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'shared-key', 'p');
+    $inB = StandInWorkOrders::create($this->b->id(), $this->b->owner->getKey(), 'shared-key', 'p');
+    $byColleague = StandInWorkOrders::create($this->a->id(), $colleague->getKey(), 'shared-key', 'p');
 
     expect([$inA['replayed'], $inB['replayed'], $byColleague['replayed']])->toBe([false, false, false])
         ->and(array_unique([$inA['body']['id'], $inB['body']['id'], $byColleague['body']['id']]))->toHaveCount(3)
@@ -149,31 +150,33 @@ test('ISO-77: the same key used in two companies, or by two users of one company
 })->group('concurrency');
 
 test('a failure after the key was inserted rolls back key, order and counter; the retry recreates without a gap', function (): void {
-    expect(fn () => FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k-fail', 'p', ['fail_after_key' => true]))
+    expect(fn () => StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k-fail', 'p', ['fail_after_key' => true]))
         ->toThrow(RuntimeException::class);
 
-    expect((int) g06Rows('select count(*) c from tests_idempotency_keys')[0]->c)->toBe(0)
+    expect((int) g06Rows('select count(*) c from idempotency_keys')[0]->c)->toBe(0)
         ->and((int) g06Rows('select count(*) c from tests_work_orders')[0]->c)->toBe(0)
         ->and(g06Counter($this->a))->toBe(0);
 
-    $retry = FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k-fail', 'p');
+    $retry = StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k-fail', 'p');
 
     expect($retry['replayed'])->toBeFalse()
         ->and($retry['body']['number_seq'])->toBe(1);
 })->group('concurrency');
 
 test('an expired key that was not deleted is replaced, not replayed and not a conflict', function (): void {
-    $old = FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k-old', 'payload one', ['ttl_seconds' => -60]);
+    $old = StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k-old', 'payload one');
+    // The key outlives its 24 hours without the hourly job having removed it yet.
+    app(TenantContext::class)->run($this->a->id(), fn () => DB::update("update idempotency_keys set expires_at = now() - interval '1 minute' where key = 'k-old'"));
 
-    expect((int) g06Rows('select count(*) c from tests_idempotency_keys where expires_at <= now()')[0]->c)->toBe(1);
+    expect((int) g06Rows('select count(*) c from idempotency_keys where expires_at <= now()')[0]->c)->toBe(1);
 
     // Same payload: still a new order. Different payload: no 422 either, the old key counts as absent.
-    $same = FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k-old', 'payload one');
+    $same = StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey(), 'k-old', 'payload one');
     expect($same['replayed'])->toBeFalse()
         ->and($same['body']['id'])->not->toBe($old['body']['id'])
         ->and($same['body']['number_seq'])->toBe(2);
 
-    $row = g06Rows('select resource_id, expires_at > now() as valid from tests_idempotency_keys where key = ?', ['k-old']);
+    $row = g06Rows('select resource_id, expires_at > now() as valid from idempotency_keys where key = ?', ['k-old']);
     expect($row)->toHaveCount(1)
         ->and($row[0]->resource_id)->toBe($same['body']['id'])
         ->and($row[0]->valid)->toBeTrue();
@@ -185,7 +188,7 @@ test('number_seq 100000, 999999, 1000000 and 1000001 give distinct numbers witho
     foreach ([99999 => 100000, 999998 => 999999, 999999 => 1000000, 1000000 => 1000001] as $from => $expected) {
         app(TenantContext::class)->run($this->a->id(), fn () => DB::update("update company_counters set last_value = ? where name = 'work_order'", [$from]));
 
-        $result = FakeWorkOrders::create($this->a->id(), $this->a->owner->getKey());
+        $result = StandInWorkOrders::create($this->a->id(), $this->a->owner->getKey());
         expect($result['body']['number_seq'])->toBe($expected);
         $numbers[$expected] = $result['body']['number'];
     }

@@ -7,9 +7,9 @@ use App\Modules\Identity\Auth\AuthEvents;
 use App\Modules\Identity\Auth\LoginThrottle;
 use App\Modules\Identity\Auth\SessionManager;
 use App\Modules\Identity\Models\User;
+use App\Modules\Tenancy\TenantCache;
 use App\Support\Http\ProblemException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
@@ -20,8 +20,6 @@ use Illuminate\Support\Str;
  */
 final class AttemptLogin
 {
-    private const DECOY_KEY = 'auth:decoy-hash';
-
     private static ?string $decoyHash = null;
 
     public function __construct(
@@ -29,13 +27,14 @@ final class AttemptLogin
         private readonly LoginThrottle $throttle,
         private readonly SessionManager $sessions,
         private readonly AuthEvents $events,
+        private readonly TenantCache $cache,
     ) {}
 
     public function handle(Request $request, string $email, string $password, bool $remember): User
     {
         $user = $this->accounts->findByEmail($email);
 
-        $passwordMatches = Hash::check($password, $user !== null ? $user->password : self::decoyHash());
+        $passwordMatches = Hash::check($password, $user !== null ? $user->password : $this->decoyHash());
         $companyId = $user !== null && $passwordMatches ? $this->accounts->defaultCompanyId($user) : null;
 
         if ($user === null || ! $passwordMatches || $companyId === null) {
@@ -63,13 +62,13 @@ final class AttemptLogin
      * A hash with the parameters in force, made once and shared by every PHP-FPM process through the cache: a hash
      * made lazily inside each worker would make the first unknown e-mail of that worker twice as slow.
      */
-    private static function decoyHash(): string
+    private function decoyHash(): string
     {
-        $hash = self::$decoyHash ?? Cache::get(self::DECOY_KEY);
+        $hash = self::$decoyHash ?? $this->cache->getGlobal(TenantCache::GLOBAL_DECOY_HASH);
 
         if (! is_string($hash) || Hash::needsRehash($hash)) {
             $hash = Hash::make(Str::random(40));
-            Cache::forever(self::DECOY_KEY, $hash);
+            $this->cache->putGlobalForever(TenantCache::GLOBAL_DECOY_HASH, $hash);
         }
 
         return self::$decoyHash = $hash;

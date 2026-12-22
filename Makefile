@@ -10,7 +10,7 @@ RUN_WEB   = $(COMPOSE) run --rm -T web
 ARGS     ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs api-shell web-shell composer artisan npm install test test-api test-web lint lint-api lint-web fmt migrate seed fresh db-roles certs storage-prepare verify-storage verify-delivery check-frontend-secrets verify-auth verify-auth-browser verify-ssr-guard test-e2e test-e2e-essential check-log-redaction tokens api-types check-api-secrets check-internal-listener verify-queues queue-failed queue-retry queue-restart schedule-list heartbeat check-docs check-openapi build-web ci ci-stack verify-all
+.PHONY: help up down ps logs api-shell web-shell composer artisan npm install test test-api test-web lint lint-api lint-web fmt migrate seed fresh db-roles certs storage-prepare verify-storage verify-delivery check-frontend-secrets verify-auth verify-auth-browser verify-ssr-guard test-e2e e2e-cleanup test-e2e-essential check-log-redaction tokens api-types check-api-secrets check-internal-listener verify-queues queue-failed queue-retry queue-restart schedule-list heartbeat check-docs check-openapi build-web redoc-vendor ci ci-stack verify-all
 
 help: ## List the available commands
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -140,16 +140,17 @@ check-api-secrets: ## The running api, queue and scheduler hold no superuser, sf
 	done; \
 	echo "api, queue and scheduler environments: no superuser, owner, maintenance or seed credential"
 
-check-log-redaction: ## Requests with a fictitious reset token, invitation token, e-mail and search leave none of them in the proxy or web logs
+check-log-redaction: ## Requests with a fictitious token, e-mail, search, login return path and document leave none of them in the proxy or web logs
 	@mark=logcheck$$(date +%s); \
-	for path in "reset-password/$$mark-token?email=$$mark%40example.test" "invitations/$$mark-invite" "customers?search=$$mark-search"; do \
+	for path in "reset-password/$$mark-token?email=$$mark%40example.test" "invitations/$$mark-invite" "invite/$$mark-link" "api/v1/invitations/$$mark-api" "customers?search=$$mark-search" \
+		"login?next=%2Fcustomers%3Fsearch%3D$$mark-next" "customers?document=$$mark-doc&q=$$mark-q" "login?next=%2Fwork-orders%3Fsearch%3D$$mark-next2"; do \
 		$(COMPOSE) exec -T web wget -q -O /dev/null "http://proxy/$$path" 2>/dev/null || true; \
 	done; \
 	sleep 2; logs=$$($(COMPOSE) logs --no-color --since 2m proxy web 2>&1); \
 	leaks=$$(echo "$$logs" | grep -c "$$mark" || true); \
-	shown=$$(echo "$$logs" | grep -cE 'reset-password/\[redacted\]\?email=\[redacted\]|invitations/\[redacted\]|search=\[redacted\]' || true); \
-	if [ "$$leaks" != "0" ] || [ "$$shown" -lt 3 ]; then echo "log redaction failed: $$leaks lines with the fictitious values, $$shown redacted lines (3 expected)"; echo "$$logs" | grep "$$mark" | head -5; exit 1; fi; \
-	echo "proxy and web logs: 0 lines with the fictitious token, e-mail or search value; $$shown redacted lines in the proxy log"
+	shown=$$(echo "$$logs" | grep -cE 'reset-password/\[redacted\]\?email=\[redacted\]|invitations/\[redacted\]|invite/\[redacted\]|search=\[redacted\]|next=\[redacted\]|document=\[redacted\]' || true); \
+	if [ "$$leaks" != "0" ] || [ "$$shown" -lt 8 ]; then echo "log redaction failed: $$leaks lines with the fictitious values, $$shown redacted lines (8 expected)"; echo "$$logs" | grep "$$mark" | head -5; exit 1; fi; \
+	echo "proxy and web logs: 0 lines with the fictitious token, e-mail, search, return path or document; $$shown redacted lines in the proxy log"
 
 check-internal-listener: ## The internal listener of the proxy (8081) from the web container: only GET /auth/me, 400 on bad forwarded headers
 	$(COMPOSE) exec -T web node --input-type=module - < infra/tools/check-internal-listener.mjs
@@ -166,6 +167,7 @@ define RUN_E2E
 		-e VALKEY_PORT=$$(grep -E '^VALKEY_PORT=' .env | cut -d= -f2) \
 		-e REDIS_SESSION_DB=$$(grep -E '^REDIS_SESSION_DB=' .env | cut -d= -f2) \
 		-e REDIS_LIMITER_DB=$$(grep -E '^REDIS_LIMITER_DB=' .env | cut -d= -f2) \
+		-e MAILPIT_URL=http://localhost:$$(grep -E '^MAILPIT_UI_PORT=' .env | cut -d= -f2) \
 		node:24-alpine $(1)
 endef
 
@@ -189,7 +191,14 @@ test-e2e-essential: ## The essential end to end flows of the pull request (login
 test-e2e: ## End to end flows in a real Chromium: login, shell, logout, expired and revoked sessions, warning, keyboard, responsive
 	@test -f $(CERT_DIR)/localhost.crt || { echo "Run 'make certs' and 'make up' first (HTTPS is part of the proof)."; exit 1; }
 	$(MAKE) seed
-	$(call RUN_E2E,sh -c 'apk add --no-cache chromium font-inter >/dev/null 2>&1 && mkdir -p /tmp/pw && cd /tmp/pw && npm i --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION) >/dev/null 2>&1 && cp -r /e2e /tmp/pw/e2e && node --test --test-concurrency=1 $(E2E_FILTER) e2e/browser/flows.test.mjs',)
+	@rc=0; $(call RUN_E2E,sh -c 'apk add --no-cache chromium font-inter >/dev/null 2>&1 && mkdir -p /tmp/pw && cd /tmp/pw && npm i --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION) >/dev/null 2>&1 && cp -r /e2e /tmp/pw/e2e && node --test --test-concurrency=1 $(E2E_FILTER) e2e/browser/flows.test.mjs',) || rc=$$?; \
+	$(MAKE) e2e-cleanup; exit $$rc
+
+# The invitation, customer and catalog flows create fictitious records (e2e.invite.*@example.test, "E2E Cliente", "E2E Categoria", "E2E Serviço") in company A. The development database must end clean:
+# this removes the person, the link, the invitation, the e-mail outbox rows and the audit events of those invitations. It runs as the
+# container superuser with the triggers off, because the audit rows are append only for every application role.
+e2e-cleanup: ## Remove the people and invitations that the browser flows created (e2e.invite.*@example.test)
+	$(COMPOSE) exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < infra/tools/e2e-cleanup.sql
 
 tokens: ## Regenerate apps/web/app/tokens.css from docs/design/tokens.json
 	$(RUN_WEB) npm run tokens
@@ -280,6 +289,15 @@ check-openapi: ## Validate openapi.yaml (OpenAPI 3.1) and every example in it ag
 build-web: ## next build in a throwaway container (production build check)
 	docker run --rm --user "$$(id -u):$$(id -g)" --tmpfs /app/.next:rw,mode=1777 -e NEXT_TELEMETRY_DISABLED=1 \
 		-v "$(CURDIR)/apps/web:/app" -v "$(CURDIR)/docs:/docs:ro" -w /app serviceflow-web:dev npm run build
+
+# Third party bundle of the local API documentation page, fetched with the official npm package in a throwaway container.
+REDOC_VERSION ?= 3.4.1
+REDOC_SHA256 ?= 3854cedacebee5db4ac3cfb44e00d2383d9d191dcf2a2a12cd12f2c905677f15
+
+redoc-vendor: ## Re-fetch infra/redoc/redoc.standalone.js (pinned version, checksum verified) with the npm package in a throwaway container
+	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)/infra/redoc:/out" -w /tmp node:24-alpine \
+		sh -c 'npm pack redoc@$(REDOC_VERSION) --silent >/dev/null 2>&1 && tar xzf redoc-$(REDOC_VERSION).tgz package/bundles/redoc.standalone.js package/LICENSE && \
+		echo "$(REDOC_SHA256)  package/bundles/redoc.standalone.js" | sha256sum -c - && cp package/bundles/redoc.standalone.js package/LICENSE /out/'
 
 ci-stack: ## The "stack" job of the CI: up, certs, the real-proxy checks, the log check and the essential end to end flows
 	$(MAKE) up

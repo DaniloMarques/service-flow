@@ -11,6 +11,8 @@ x-api-env: &api-env
   APP_DEBUG: ${APP_DEBUG}
   APP_URL: ${APP_URL}
   APP_KEY: ${APP_KEY}
+  # Key of the blind hash of CPF/CNPJ: distinct from APP_KEY
+  DOCUMENT_HASH_KEY: ${DOCUMENT_HASH_KEY}
   APP_LOCALE: ${APP_LOCALE}
   APP_FALLBACK_LOCALE: ${APP_FALLBACK_LOCALE}
   LOG_CHANNEL: ${LOG_CHANNEL}
@@ -73,6 +75,8 @@ x-api: &api
     - ./apps/api:/var/www/html
     # Read only: the contract tests validate responses against docs/architecture/api/openapi/openapi.yaml
     - ./docs:/var/www/docs:ro
+    # Read only: the vendored Redoc bundle of the local API documentation page (/api/dev/docs, APP_ENV=local only)
+    - ./infra/redoc:/var/www/redoc:ro
   depends_on:
     postgres:
       condition: service_healthy

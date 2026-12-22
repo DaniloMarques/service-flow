@@ -28,6 +28,7 @@ describe("safeNextPath (the way back after signing in)", () => {
     ["back to the login with a query", "/login?next=/x"],
     ["back to the expired screen", "/session-expired"],
     ["back to the reset screen", "/reset-password/abc"],
+    ["back to an invitation link", "/invite/abc"],
   ])("drops %s", (_label, value) => {
     expect(safeNextPath(value)).toBeNull();
   });

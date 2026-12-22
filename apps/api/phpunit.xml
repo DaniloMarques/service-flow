@@ -39,6 +39,8 @@
         <!-- Tests use the real storage engine (compose service "storage") with their own bucket, never the development one -->
         <env name="AWS_BUCKET" value="serviceflow-test" force="true"/>
         <server name="AWS_BUCKET" value="serviceflow-test" force="true"/>
+        <env name="DOCUMENT_HASH_KEY" value="base64:dGVzdC1vbmx5LWRvY3VtZW50LWhhc2gta2V5LTEyMzQ1Ng==" force="true"/>
+        <server name="DOCUMENT_HASH_KEY" value="base64:dGVzdC1vbmx5LWRvY3VtZW50LWhhc2gta2V5LTEyMzQ1Ng==" force="true"/>
         <env name="FILES_POC_ROUTES" value="false" force="true"/>
         <server name="FILES_POC_ROUTES" value="false" force="true"/>
         <env name="RBAC_PHASE" value="F4" force="true"/>

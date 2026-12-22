@@ -2,6 +2,7 @@
 
 namespace App\Modules\Tenancy;
 
+use App\Modules\Tenancy\Console\PruneIdempotencyKeys;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
@@ -21,6 +22,10 @@ class TenancyServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        if ($this->app->runningInConsole()) {
+            $this->commands([PruneIdempotencyKeys::class]);
+        }
+
         Event::listen(
             [JobProcessing::class, JobProcessed::class, JobFailed::class, JobExceptionOccurred::class],
             ResetTenantContextOnQueueEvents::class,

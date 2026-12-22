@@ -123,6 +123,12 @@ final class Browser
         return $this->call('PATCH', $uri, $data, $headers);
     }
 
+    /** @param  array<string, mixed>  $data */
+    public function delete(string $uri, array $data = [], array $headers = []): TestResponse
+    {
+        return $this->call('DELETE', $uri, $data, $headers);
+    }
+
     /**
      * @param  array<string, mixed>  $data
      * @param  array<string, string>  $headers

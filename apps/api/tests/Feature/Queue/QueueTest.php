@@ -1,17 +1,23 @@
 <?php
 
+use App\Modules\Identity\Actions\CreateInvitation;
+use App\Modules\Notifications\Jobs\SendInvitationEmail;
+use App\Modules\Notifications\Models\Notification;
 use App\Support\Queue\QueueProfile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
+use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 use Tests\Support\Cleanup;
-use Tests\Support\Jobs\InviteMailStub;
+use Tests\Support\FakeSmtp;
 use Tests\Support\Jobs\RecordingJob;
 use Tests\Support\QueueWorker;
 use Tests\Support\ResetValkey;
+use Tests\Support\Tenant;
 use Tests\Support\Tenants;
 
 // queue topology with a REAL worker process: four queues in order, retries with backoff and jitter,
-// failed_jobs, retry_after above the longest timeout, and the encrypted payload of the invitation job.
+// failed_jobs, retry_after above the longest timeout, and the encrypted payload of the invitation job, now the production job SendInvitationEmail
+// against a small SMTP server that refuses the message and quotes the link in its answer.
 
 beforeEach(function (): void {
     ResetValkey::all();
@@ -123,40 +129,78 @@ test('a job that exhausts its attempts ends in failed_jobs after the configured 
         ->and(DB::connection('pgsql_owner')->table('failed_jobs')->value('queue'))->toBe('files');
 });
 
-test('L-A2: the invitation job payload is encrypted in Valkey, and the failure leaks the token nowhere', function (): void {
+/** An invitation of a company, made by its owner through the production action; the job reaches the real queue after the commit. */
+function invitationJobFor(Tenant $tenant, string $email): SendInvitationEmail
+{
+    $tenant->run(fn () => app(CreateInvitation::class)->handle($tenant->owner, $email, 'technician'));
+
+    $raw = json_decode((string) Redis::connection('queue')->rpop('queues:notifications'), true);
+    // the payload is decrypted here the way the worker does it; the list of the queue is put back for the worker to take
+    Redis::connection('queue')->rpush('queues:notifications', json_encode($raw));
+    $command = unserialize(decrypt($raw['data']['command']));
+    expect($command)->toBeInstanceOf(SendInvitationEmail::class);
+
+    return $command;
+}
+
+test('production job: the invitation job payload is encrypted in Valkey, and a refusal that quotes the link leaks the token nowhere', function (): void {
+    $smtp = new FakeSmtp(550);
     $tenant = Tenants::create('Empresa Convite');
-    $token = 'tok_'.bin2hex(random_bytes(24));
 
-    dispatch(new InviteMailStub($tenant->id(), $token));
-
+    $job = invitationJobFor($tenant, 'convidada@example.test');
+    $token = $job->email->token;
     $raw = (string) Redis::connection('queue')->lindex('queues:notifications', 0);
-    expect($raw)->not->toContain($token)
-        ->and(json_decode($raw, true)['data']['command'])->not->toContain('InviteMailStub')
-        ->and($raw)->toContain('Tests\\\\Support\\\\Jobs\\\\InviteMailStub');
 
-    $output = (new QueueWorker(['LOG_CHANNEL' => 'json']))->start(stopWhenEmpty: true)->finish();
+    expect($token)->toHaveLength(43)
+        ->and($raw)->not->toContain($token)->not->toContain('convidada@example.test')
+        ->and(json_decode($raw, true)['data']['command'])->not->toContain('SendInvitationEmail')
+        ->and($raw)->toContain('App\\\\Modules\\\\Notifications\\\\Jobs\\\\SendInvitationEmail');
+
+    $output = (new QueueWorker(['LOG_CHANNEL' => 'json', ...$smtp->env()]))->start(stopWhenEmpty: true)->finish();
 
     $failed = DB::connection('pgsql_owner')->table('failed_jobs')->first();
     expect($failed)->not->toBeNull()
+        ->and($failed->queue)->toBe('notifications')
         ->and($failed->payload)->not->toContain($token)
-        ->and($failed->exception)->not->toContain($token)
-        ->and($failed->exception)->toContain('[redacted]')
-        ->and($failed->exception)->toContain('RuntimeException')
-        ->and($output)->not->toContain($token);
+        ->and($failed->exception)->not->toContain($token)->not->toContain('/invite/'.$token)
+        ->and($failed->exception)->toContain('[redacted]')->toContain('UnexpectedResponseException')
+        ->and($output)->not->toContain($token)->not->toContain('convidada@example.test');
+
+    // the outbox row says what happened, with the class of the error and no text of the server
+    $message = $tenant->run(fn () => Notification::query()->sole());
+    expect($message->status->value)->toBe('failed')->and($message->attempts)->toBe(1)->and($message->last_error)->not->toContain($token)
+        ->and($message->last_error)->toBe(UnexpectedResponseException::class);
+});
+
+test('production job: through a real worker and a real SMTP conversation the invitation e-mail is sent once, and the row ends sent', function (): void {
+    $smtp = new FakeSmtp(250);
+    $tenant = Tenants::create('Empresa Convite');
+    invitationJobFor($tenant, 'recebe@example.test');
+
+    (new QueueWorker($smtp->env()))->start(stopWhenEmpty: true)->finish();
+
+    $message = $tenant->run(fn () => Notification::query()->sole());
+    expect($message->status->value)->toBe('sent')->and($message->provider)->toBe('smtp')->and($message->attempts)->toBe(1)
+        ->and(DB::connection('pgsql_owner')->table('failed_jobs')->count())->toBe(0)
+        ->and(Redis::connection('queue')->llen('queues:notifications'))->toBe(0);
 });
 
 test('the worker restores the tenant of the job and leaves none behind (ISO-43 in a real worker)', function (): void {
+    $smtp = new FakeSmtp(550);
     $a = Tenants::create('Empresa A');
     $b = Tenants::create('Empresa B');
 
-    dispatch(new InviteMailStub($a->id(), 'secret-a'));
-    dispatch(new InviteMailStub($b->id(), 'secret-b'));
+    invitationJobFor($a, 'a@example.test');
+    invitationJobFor($b, 'b@example.test');
 
-    (new QueueWorker)->start(stopWhenEmpty: true)->finish();
+    (new QueueWorker($smtp->env()))->start(stopWhenEmpty: true)->finish();
 
-    // both ran (and failed on purpose) as their own tenant: two rows, none for a missing tenant context
+    // both ran (and were refused on purpose) as their own tenant: two rows, none for a missing tenant context
     expect(DB::connection('pgsql_owner')->table('failed_jobs')->count())->toBe(2);
     foreach (DB::connection('pgsql_owner')->table('failed_jobs')->pluck('exception') as $exception) {
-        expect($exception)->toContain('RuntimeException')->not->toContain('NoTenantContext');
+        expect($exception)->toContain('UnexpectedResponseException')->not->toContain('NoTenantContext');
+    }
+    foreach ([$a, $b] as $tenant) {
+        expect($tenant->run(fn () => Notification::query()->sole()->status->value))->toBe('failed');
     }
 });

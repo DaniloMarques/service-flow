@@ -3,6 +3,7 @@
 namespace App\Support\Http;
 
 use Illuminate\Contracts\Validation\Validator;
+use Illuminate\Validation\Validator as ValidationValidator;
 
 /**
  * Maps the failed validation rules of Laravel to the stable field error codes (conventions.md 3.5).
@@ -14,11 +15,13 @@ final class FieldErrors
     private const RULE_CODES = [
         'Required' => 'required',
         'RequiredWith' => 'required',
+        'RequiredWithoutAll' => 'required',
         'Filled' => 'required',
         'Email' => 'email_invalid',
         'Unique' => 'email_taken',
         'In' => 'invalid_choice',
         'Size' => 'out_of_range',
+        'Distinct' => 'duplicate',
     ];
 
     /**
@@ -46,11 +49,14 @@ final class FieldErrors
 
     private static function codeForRule(string $rule, Validator $validator, string $field): string
     {
-        if ($rule === 'Max') {
-            return 'too_long';
-        }
-        if ($rule === 'Min') {
-            return 'too_short';
+        if ($rule === 'Max' || $rule === 'Min') {
+            // The size of a number is its value: above the maximum or below the minimum is out of range, not "too long"
+            $value = $validator instanceof ValidationValidator ? data_get($validator->getData(), $field) : null;
+            if (is_int($value) || is_float($value)) {
+                return 'out_of_range';
+            }
+
+            return $rule === 'Max' ? 'too_long' : 'too_short';
         }
         if ($rule === 'Between') {
             return 'out_of_range';

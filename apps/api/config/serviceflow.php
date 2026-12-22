@@ -36,18 +36,30 @@ return [
         'register_company_per_ip_per_hour' => (int) env('RATE_REGISTER_IP', 5),
         'invitation_accept_per_ip_per_minute' => (int) env('RATE_INVITE_ACCEPT_IP', 10),
         'invitation_send_per_company_per_hour' => (int) env('RATE_INVITE_SEND_COMPANY', 50),
+        'upload_url_per_user_per_minute' => (int) env('RATE_UPLOAD_URL_USER', 30),
         'api_authenticated_per_user_per_minute' => (int) env('RATE_API_USER', 120),
         'api_anonymous_per_ip_per_minute' => (int) env('RATE_API_ANON_IP', 60),
     ],
 
-    // Route name => limiter names applied before the session and CSRF middleware (the 429 comes first).
+    // Route name (the operationId of the contract) => limiter names applied before the session and CSRF middleware (the 429 comes first).
     'rate_limit_routes' => [
-        'sanctum.csrf-cookie' => ['api-anonymous'],
-        'auth.login' => ['login'],
-        'auth.register-company' => ['register-company'],
-        'auth.forgot-password' => ['password-reset'],
-        'auth.reset-password' => ['api-anonymous', 'reset-password'],
+        'getCsrfCookie' => ['api-anonymous'],
+        'login' => ['login'],
+        'registerCompany' => ['register-company'],
+        'forgotPassword' => ['password-reset'],
+        'resetPassword' => ['api-anonymous', 'reset-password'],
+        // The two public routes of the invitation link share the 10 per minute per IP of BR-SEC-02
+        'getInvitationByToken' => ['invitation-accept'],
+        'acceptInvitation' => ['invitation-accept'],
     ],
+
+    // Invitations (BR-USR-02): the link is valid for seven days.
+    'invitations' => [
+        'ttl_days' => 7,
+    ],
+
+    // Currencies the company may choose (ISO 4217): an application rule, the list of the contract is open (data-model.md).
+    'currencies' => ['BRL', 'USD', 'EUR', 'GBP', 'ARS', 'BOB', 'CAD', 'CLP', 'COP', 'MXN', 'PEN', 'PYG', 'UYU'],
 
     // Password policy (BR-USR-07, ADR-0016).
     'passwords' => [
@@ -91,6 +103,19 @@ return [
     'files' => [
         // Proof routes of the delivery. Off by default and ignored in production (FilesServiceProvider::pocAllowed).
         'poc_routes' => (bool) env('FILES_POC_ROUTES', false),
+    ],
+
+    // Idempotency-Key (data-model.md 5.2): a key and its stored response live for 24 hours.
+    'idempotency' => [
+        'ttl_hours' => 24,
+        'key_max_length' => 255,
+    ],
+
+    // CPF/CNPJ (ADR-0015): the blind hash is an HMAC under its own key, never the APP_KEY. `hash_key_version` is
+    // stored beside each hash so that a rotation can find the rows of the old key. Accepts a "base64:" prefixed key.
+    'documents' => [
+        'hash_key' => env('DOCUMENT_HASH_KEY'),
+        'hash_key_version' => 1,
     ],
 
     // Scheduler and worker heartbeat (async-cache-files.md 6.4): written every minute, valid for 3 minutes.

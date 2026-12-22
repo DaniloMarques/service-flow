@@ -3,6 +3,7 @@
 namespace App\Modules\Files\Attachments;
 
 use App\Modules\Files\Storage\ObjectStore;
+use App\Modules\Files\Storage\StorageKey;
 
 /**
  * Looks at the stored object, not at what the client declared (BR-WO-42): real size, content type of the
@@ -14,6 +15,7 @@ final class AttachmentVerifier
     public function __construct(
         private readonly AttachmentRepository $attachments,
         private readonly ObjectStore $store,
+        private readonly StorageKey $keys,
     ) {}
 
     public function verify(string $attachmentId): VerificationOutcome
@@ -23,6 +25,9 @@ final class AttachmentVerifier
         if ($attachment === null || $attachment->removed || $attachment->status !== AttachmentRecord::PENDING) {
             return VerificationOutcome::Skipped;
         }
+
+        // A row whose key points outside the company is tampered data: fail the job, touch no object (ISO-58)
+        $this->keys->assertOwned($attachment->storageKey);
 
         $result = $this->inspect($attachment);
 

@@ -12,6 +12,7 @@ export const env = {
   valkeyPort: Number(process.env.VALKEY_PORT ?? 6391),
   sessionDb: Number(process.env.REDIS_SESSION_DB ?? 2),
   limiterDb: Number(process.env.REDIS_LIMITER_DB ?? 4),
+  mailpit: process.env.MAILPIT_URL ?? "http://localhost:8026",
 };
 
 export const schemes = [
@@ -189,3 +190,21 @@ export async function resetLimiter() {
 }
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The e-mail that Mailpit (the local SMTP of the stack) received for an address, waiting for the worker to send it.
+ * Returns the plain text of the newest one: the invitation link is in it.
+ */
+export async function mailTo(address, { timeoutMs = 30_000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const search = await fetch(`${env.mailpit}/api/v1/search?query=${encodeURIComponent(`to:${address}`)}`);
+    const { messages = [] } = await search.json();
+    if (messages.length > 0) {
+      const message = await (await fetch(`${env.mailpit}/api/v1/message/${messages[0].ID}`)).json();
+      return { subject: message.Subject, text: message.Text, to: message.To.map((a) => a.Address) };
+    }
+    await sleep(500);
+  }
+  throw new Error(`no e-mail to ${address} arrived in Mailpit within ${timeoutMs} ms`);
+}

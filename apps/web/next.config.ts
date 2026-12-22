@@ -8,10 +8,11 @@ const nextConfig: NextConfig = {
   // No framework banner in responses
   poweredByHeader: false,
   // The development server logs each request with its URL: pages whose path carries a one time token are not logged
-  // (BR-SEC-04). `next start` does not log requests at all.
+  // (BR-SEC-04), nor is the login page that carries the way back in `?next=`, which holds the whole URL the user
+  // wanted, search term included. `next start` does not log requests at all.
   logging: {
     incomingRequests: {
-      ignore: [/\/(?:reset-password|invitations)\//],
+      ignore: [/\/(?:reset-password|invite|invitations)\//, /[?&]next=/],
     },
   },
   turbopack: {

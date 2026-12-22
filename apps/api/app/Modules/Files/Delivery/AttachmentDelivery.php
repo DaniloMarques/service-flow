@@ -5,6 +5,7 @@ namespace App\Modules\Files\Delivery;
 use App\Modules\Files\Attachments\AttachmentRecord;
 use App\Modules\Files\Attachments\FileSignature;
 use App\Modules\Files\Storage\ObjectStore;
+use App\Modules\Files\Storage\StorageKey;
 use App\Modules\Tenancy\TenantContext;
 use App\Support\Http\ProblemException;
 use Illuminate\Http\Response;
@@ -28,6 +29,7 @@ final class AttachmentDelivery
     public function __construct(
         private readonly ObjectStore $store,
         private readonly TenantContext $tenant,
+        private readonly StorageKey $keys,
     ) {}
 
     public function response(AttachmentRecord $attachment): Response
@@ -38,7 +40,7 @@ final class AttachmentDelivery
         if ($attachment->status !== AttachmentRecord::AVAILABLE
             || $attachment->removed
             || $attachment->companyId !== $companyId
-            || ! str_starts_with($attachment->storageKey, "companies/$companyId/")
+            || ! $this->keys->owns($attachment->storageKey)
             || ! in_array($type, FileSignature::ALLOWED_TYPES, true)) {
             throw new ProblemException('not_found');
         }

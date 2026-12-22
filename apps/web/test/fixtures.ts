@@ -108,9 +108,14 @@ type Handler = Response | ((request: Request) => Response | Promise<Response>);
 export function mockApi(routes: Record<string, Handler>) {
   const calls: Request[] = [];
   const stub = async (input: RequestInfo | URL, init?: RequestInit) => {
+    // Vitest cannot read the bytes of a jsdom Blob (a file chosen in a form): the request keeps its method and headers
+    const body = init?.body instanceof Blob ? undefined : init?.body;
     const request = new Request(
       new URL(String(input), "http://localhost:8088"),
-      init,
+      {
+        ...init,
+        body,
+      },
     );
     calls.push(request);
     const path = new URL(request.url).pathname;

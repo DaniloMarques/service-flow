@@ -152,6 +152,30 @@ describe("api client", () => {
     });
   });
 
+  it("keeps the members of the problem beyond the standard ones (blocking_orders of a 409)", async () => {
+    stubFetch(
+      problem(409, "technician_has_active_orders", {
+        blocking_orders: [
+          { id: "o-1", number: "OS-2026-000123", status: "scheduled" },
+        ],
+        blocking_orders_total: 1,
+      }),
+    );
+
+    const error = await api
+      .post("/users/{user_id}/deactivate", { path: { user_id: "u-1" } })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).extensions).toEqual({
+      blocking_orders: [
+        { id: "o-1", number: "OS-2026-000123", status: "scheduled" },
+      ],
+      blocking_orders_total: 1,
+    });
+    expect((error as ApiError).code).toBe("technician_has_active_orders");
+  });
+
   it("turns a 422 into field errors with stable codes", async () => {
     document.cookie = "XSRF-TOKEN=t; path=/";
     stubFetch(

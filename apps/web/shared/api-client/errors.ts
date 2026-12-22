@@ -19,10 +19,39 @@ export function isAuthFailureCode(value: unknown): value is AuthFailureCode {
   );
 }
 
+/** What an error means to the interface, by HTTP status (conventions.md 7.1): the screen reacts to the kind, never to text. */
+export type FailureKind =
+  | "network"
+  | "unauthenticated"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "validation"
+  | "rate_limited"
+  | "unexpected";
+
 type ProblemBody = Partial<Schemas["Problem"]> & {
   errors?: Record<string, FieldError[]>;
   retry_after_seconds?: number;
 };
+
+const STANDARD_MEMBERS = [
+  "type",
+  "title",
+  "status",
+  "detail",
+  "instance",
+  "code",
+  "request_id",
+  "errors",
+  "retry_after_seconds",
+];
+
+function extensionsOf(body: object): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(body).filter(([key]) => !STANDARD_MEMBERS.includes(key)),
+  );
+}
 
 /**
  * A response that is not a success, as a typed error: the HTTP status, the stable `code` of the RFC 9457 body
@@ -36,6 +65,8 @@ export class ApiError extends Error {
   readonly fieldErrors: Record<string, FieldError[]>;
   /** Seconds from `Retry-After` of a 429 */
   readonly retryAfterSeconds: number | null;
+  /** The members of the problem body beyond the standard ones, for example `blocking_orders` of a 409 */
+  readonly extensions: Record<string, unknown>;
 
   constructor(init: {
     status: number;
@@ -44,6 +75,7 @@ export class ApiError extends Error {
     requestId?: string | null;
     fieldErrors?: Record<string, FieldError[]>;
     retryAfterSeconds?: number | null;
+    extensions?: Record<string, unknown>;
   }) {
     super(init.message);
     this.name = "ApiError";
@@ -52,6 +84,28 @@ export class ApiError extends Error {
     this.requestId = init.requestId ?? null;
     this.fieldErrors = init.fieldErrors ?? {};
     this.retryAfterSeconds = init.retryAfterSeconds ?? null;
+    this.extensions = init.extensions ?? {};
+  }
+
+  get kind(): FailureKind {
+    switch (this.status) {
+      case 0:
+        return "network";
+      case 401:
+        return "unauthenticated";
+      case 403:
+        return "forbidden";
+      case 404:
+        return "not_found";
+      case 409:
+        return "conflict";
+      case 422:
+        return "validation";
+      case 429:
+        return "rate_limited";
+      default:
+        return "unexpected";
+    }
   }
 
   get isNetwork(): boolean {
@@ -110,6 +164,7 @@ export class ApiError extends Error {
       requestId: body.request_id ?? response.headers.get("x-request-id"),
       fieldErrors: body.errors ?? {},
       retryAfterSeconds: retryAfter,
+      extensions: extensionsOf(body),
     });
   }
 }

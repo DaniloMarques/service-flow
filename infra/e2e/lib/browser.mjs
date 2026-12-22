@@ -10,10 +10,15 @@ export async function launch() {
   });
 }
 
+const DEV_ONLY_REACT_TIMING = /^Failed to execute 'measure' on 'Performance': .* cannot have a negative time stamp\.$/;
+
 /**
  * A fresh browser context (own cookies) with a collector of the problems a user would not see in the interface:
  * errors printed to the console (hydration, React, CSP) and uncaught exceptions. The 4xx lines that Chromium prints
- * for a failed request are expected on the error screens and are not collected.
+ * for a failed request are expected on the error screens and are not collected. One more is left out: the exception that React
+ * 19 in `next dev` throws from `performance.measure` ("'CatchAllPage' cannot have a negative time stamp") when an async server
+ * component answers a 404. It comes from the performance track of the React dev tools, appears only in development, and shows on any
+ * 404 with the current Chromium of the throwaway container (checked with the Owner and with the Technician); it is not a defect of a screen.
  */
 export async function newSession(browser, { viewport = { width: 1440, height: 900 }, javaScriptEnabled = true } = {}) {
   const context = await browser.newContext({ viewport, ignoreHTTPSErrors: true, javaScriptEnabled, locale: "pt-BR" });
@@ -22,7 +27,9 @@ export async function newSession(browser, { viewport = { width: 1440, height: 90
     page.on("console", (message) => {
       if (message.type() === "error" && !/Failed to load resource/.test(message.text())) problems.push(`console: ${message.text()}`);
     });
-    page.on("pageerror", (error) => problems.push(`exception: ${error.message}`));
+    page.on("pageerror", (error) => {
+      if (!DEV_ONLY_REACT_TIMING.test(error.message)) problems.push(`exception: ${error.message}`);
+    });
   };
   context.on("page", watch);
   const page = await context.newPage();

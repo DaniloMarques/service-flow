@@ -1,10 +1,12 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
+use Illuminate\Http\Response;
+use Illuminate\Testing\TestResponse;
 use Tests\Support\OpenApiContract;
 
-// The validator that the auth tests rely on, checked against the contract itself: every example of the auth
-// operations validates against its own schema, and a response that deviates is caught.
+// The validator that the feature tests rely on, checked against the contract itself: every example of the auth
+// operations validates against its own schema, and a response that deviates is caught. The route to contract match
+// (method, path, operationId, security) of every operation is in tests/Feature/Contract/RouteConformanceTest.php.
 
 const AUTH_OPERATIONS = [
     ['POST', '/auth/login'], ['POST', '/auth/logout'], ['GET', '/auth/me'], ['PATCH', '/auth/me'], ['PUT', '/auth/me/password'],
@@ -18,17 +20,6 @@ test('the contract file is mounted and has the ten identity operations', functio
     foreach (AUTH_OPERATIONS as [$method, $path]) {
         expect(OpenApiContract::document()['paths'][$path][strtolower($method)] ?? null)->not->toBeNull("$method $path");
     }
-});
-
-test('the implemented routes match the contract paths and methods one to one', function (): void {
-    $implemented = collect(Route::getRoutes()->getRoutes())
-        ->filter(fn ($route) => str_starts_with($route->uri(), 'api/v1/auth/') || $route->uri() === 'sanctum/csrf-cookie')
-        ->flatMap(fn ($route) => collect($route->methods())->reject(fn ($m) => in_array($m, ['HEAD', 'OPTIONS']))->map(fn ($m) => $m.' '.preg_replace('#^/api/v1#', '', '/'.$route->uri())))
-        ->sort()->values()->all();
-
-    $contract = collect(AUTH_OPERATIONS)->map(fn ($op) => $op[0].' '.$op[1])->sort()->values()->all();
-
-    expect($implemented)->toBe($contract);
 });
 
 test('every response example of the auth operations validates against its own schema', function (): void {
@@ -58,4 +49,28 @@ test('a response that deviates from the schema is caught', function (): void {
 
     expect(fn () => OpenApiContract::assertSchema(json_encode($broken), ['$ref' => '#/components/schemas/MeResponse'], 'broken Me'))
         ->toThrow(RuntimeException::class);
+});
+
+test('a response that carries a header the contract does not declare is caught (a debug header, a server banner)', function (): void {
+    $clean = TestResponse::fromBaseResponse(new Response('', 204, ['X-Request-Id' => 'abc', 'Cache-Control' => 'no-store, private']));
+    OpenApiContract::assertResponse($clean, 'GET', '/sanctum/csrf-cookie', 204);
+
+    foreach (['X-Debug-Token' => 'a1b2', 'X-Powered-By' => 'PHP/8.5', 'Server' => 'nginx'] as $name => $value) {
+        $leaky = TestResponse::fromBaseResponse(new Response('', 204, ['X-Request-Id' => 'abc', $name => $value]));
+
+        expect(fn () => OpenApiContract::assertResponse($leaky, 'GET', '/sanctum/csrf-cookie', 204))
+            ->toThrow(RuntimeException::class, strtolower($name));
+    }
+});
+
+test('assertOperation validates a real response by operationId: status, headers, body', function (): void {
+    $response = $this->get('/sanctum/csrf-cookie');
+
+    OpenApiContract::assertOperation($response, 'getCsrfCookie');
+
+    $unauthenticated = $this->getJson('/api/v1/auth/me');
+    OpenApiContract::assertOperation($unauthenticated, 'getMe');
+
+    expect(fn () => OpenApiContract::assertOperation($unauthenticated, 'getMe', 200))->toThrow(RuntimeException::class)
+        ->and(fn () => OpenApiContract::assertOperation($response, 'doesNotExist'))->toThrow(RuntimeException::class, 'not in the contract');
 });

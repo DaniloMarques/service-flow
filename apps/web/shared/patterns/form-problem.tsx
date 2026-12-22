@@ -1,15 +1,30 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 
 import { ApiError } from "@/shared/api-client";
 import { formatWait, m } from "@/shared/i18n";
 import { Alert } from "@/shared/ui/alert";
+import { Button } from "@/shared/ui/button";
+
+/** An order that keeps a technician from being deactivated or changed of role (BlockedByOrdersProblem, BR-TEC-03). */
+export type BlockingOrder = { id: string; number: string; status: string };
 
 /** A failure that is not a field error: the form shows it as a banner at the top and keeps what the user typed. */
 export type Problem =
   | { kind: "rate_limited"; seconds: number }
   | { kind: "network" }
+  | { kind: "forbidden" }
+  | { kind: "not_found" }
+  | { kind: "conflict" }
+  | {
+      kind: "blocked";
+      /** What is blocked: a technician (deactivate) or a customer (archive) */
+      subject: "technician" | "customer";
+      orders: BlockingOrder[];
+      total: number;
+    }
   | { kind: "unexpected"; requestId: string | null }
   | { kind: "custom"; title: string; body?: string };
 
@@ -21,6 +36,31 @@ export function toProblem(error: unknown): Problem {
     if (error.isNetwork) return { kind: "network" };
     if (error.isRateLimited)
       return { kind: "rate_limited", seconds: error.retryAfterSeconds ?? 60 };
+    // A 403, 404 or 409 on a save has its own sentence (conventions.md 7.1): nothing is shown that the person cannot act on
+    if (error.kind === "forbidden") return { kind: "forbidden" };
+    if (error.kind === "not_found") return { kind: "not_found" };
+    if (
+      error.code === "technician_has_active_orders" ||
+      error.code === "customer_has_open_orders"
+    ) {
+      const orders = error.extensions.blocking_orders;
+      const total = error.extensions.blocking_orders_total;
+      return {
+        kind: "blocked",
+        subject:
+          error.code === "customer_has_open_orders" ? "customer" : "technician",
+        orders: Array.isArray(orders) ? (orders as BlockingOrder[]) : [],
+        total: typeof total === "number" ? total : 0,
+      };
+    }
+    // A category that still has active services: the person can act on it (archive or inactivate the services), so it has its own sentence
+    if (error.code === "service_category_has_active_services")
+      return {
+        kind: "custom",
+        title: m.catalog.categoryBlockedTitle,
+        body: m.catalog.categoryBlockedBody,
+      };
+    if (error.kind === "conflict") return { kind: "conflict" };
     return { kind: "unexpected", requestId: error.requestId };
   }
   return { kind: "unexpected", requestId: null };
@@ -58,9 +98,12 @@ export function useBlocked(problem: Problem | null): boolean {
 export function FormProblemAlert({
   problem,
   id,
+  onReload,
 }: {
   problem: Problem | null;
   id?: string;
+  /** The action of the conflict banner ("A ordem mudou enquanto você a via." [Recarregar]) */
+  onReload?: () => void;
 }) {
   const remaining = useCountdown(problem);
   if (!problem) return null;
@@ -92,6 +135,67 @@ export function FormProblemAlert({
       return (
         <Alert id={id} tabIndex={-1} tone="critical" role="alert">
           {m.problems.network}
+        </Alert>
+      );
+    case "forbidden":
+      return (
+        <Alert id={id} tabIndex={-1} tone="critical" role="alert">
+          {m.failure.forbidden}
+        </Alert>
+      );
+    case "not_found":
+      return (
+        <Alert id={id} tabIndex={-1} tone="critical" role="alert">
+          {m.failure.notFound}
+        </Alert>
+      );
+    case "conflict":
+      return (
+        <Alert id={id} tabIndex={-1} tone="warning" role="alert">
+          {m.failure.conflict}
+          {onReload ? (
+            <div className="mt-2">
+              <Button size="sm" onClick={onReload}>
+                {m.failure.reload}
+              </Button>
+            </div>
+          ) : null}
+        </Alert>
+      );
+    case "blocked":
+      return (
+        <Alert
+          id={id}
+          tabIndex={-1}
+          tone="warning"
+          role="alert"
+          title={
+            problem.subject === "customer"
+              ? m.customers.blockedTitle
+              : m.users.blockedTitle
+          }
+        >
+          {problem.subject === "customer"
+            ? m.customers.blockedBody
+            : m.users.blockedBody}
+          <ul className="mt-2 list-disc pl-5">
+            {problem.orders.map((order) => (
+              <li key={order.id}>
+                <Link
+                  href={`/work-orders/${order.id}`}
+                  className="text-text-link hover:underline"
+                >
+                  {order.number}
+                </Link>
+                {`: ${m.status[order.status as keyof typeof m.status] ?? order.status}`}
+              </li>
+            ))}
+          </ul>
+          {problem.total > problem.orders.length ? (
+            <p className="mt-1">
+              {m.users.blockedMore(problem.total - problem.orders.length)}
+            </p>
+          ) : null}
         </Alert>
       );
     case "unexpected":

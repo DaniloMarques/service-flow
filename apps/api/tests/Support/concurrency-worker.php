@@ -7,9 +7,9 @@
  */
 
 use App\Modules\Tenancy\TenantContext;
+use App\Support\Http\ProblemException;
 use Illuminate\Contracts\Console\Kernel;
-use Tests\Support\FakeWorkOrders;
-use Tests\Support\IdempotencyKeyReuse;
+use Tests\Support\StandInWorkOrders;
 
 require __DIR__.'/../../vendor/autoload.php';
 
@@ -29,10 +29,10 @@ foreach ($job['tasks'] as $task) {
     $startedAt = microtime(true);
 
     try {
-        $result = FakeWorkOrders::create($task['company'], $task['user'], $task['key'], $task['payload'], $task['options']);
+        $result = StandInWorkOrders::create($task['company'], $task['user'], $task['key'], $task['payload'], $task['options']);
         $line = ['ok' => true, 'company' => $task['company']] + $result;
-    } catch (IdempotencyKeyReuse $e) {
-        $line = ['ok' => false, 'company' => $task['company'], 'error' => 'idempotency_key_reuse'];
+    } catch (ProblemException $e) {
+        $line = ['ok' => false, 'company' => $task['company'], 'error' => $e->problemCode];
     } catch (Throwable $e) {
         $line = ['ok' => false, 'company' => $task['company'], 'error' => $e::class.': '.$e->getMessage()];
     }

@@ -106,7 +106,7 @@ test('ISO-43: one worker process runs a job of A, a job of B and a failing job w
     FailingTenantJob::dispatch($this->a->id())->onQueue('iso43');   // throws after setting the context
     ObserveTenantJob::dispatch($this->a->id())->onQueue('iso43');   // the worker keeps going, clean
 
-    $this->artisan('queue:work', ['connection' => 'redis', '--queue' => 'iso43', '--stop-when-empty' => true, '--tries' => 1, '--sleep' => 0])->assertSuccessful();
+    $this->artisan('queue:work', ['connection' => 'redis', '--queue' => 'iso43', '--stop-when-empty' => true, '--tries' => 1, '--sleep' => 0, '--memory' => 2048])->assertSuccessful();
 
     $seen = array_map(fn (array $row): array => [$row['job'], $row['declared'], $row['context'], $row['session'], $row['roles_visible']], ObserveTenantJob::$log);
 
@@ -139,7 +139,7 @@ test('a tenant job of a company that does not exist fails without touching data'
     Queue::connection('redis')->clear('iso41');
 
     ObserveTenantJob::dispatch('01a28f46-0000-7000-8000-000000000000')->onQueue('iso41');
-    $this->artisan('queue:work', ['connection' => 'redis', '--queue' => 'iso41', '--stop-when-empty' => true, '--tries' => 1, '--sleep' => 0]);
+    $this->artisan('queue:work', ['connection' => 'redis', '--queue' => 'iso41', '--stop-when-empty' => true, '--tries' => 1, '--sleep' => 0, '--memory' => 2048]);
 
     expect(ObserveTenantJob::$log)->toBe([])
         ->and(DB::table('failed_jobs')->count())->toBe(1)

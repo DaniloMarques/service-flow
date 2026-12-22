@@ -17,3 +17,9 @@ Schedule::job(new HeartbeatJob)
 Schedule::command('auth:clear-resets')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('auth:prune-remember-tokens')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('queue:prune-failed --hours=720')->daily()->onOneServer()->withoutOverlapping();
+
+// Expired Idempotency-Key rows (data-model.md 5.2 step 5): hourly, by a function that sees every company.
+Schedule::command('idempotency:prune')->hourly()->onOneServer()->withoutOverlapping();
+
+// Invitations expired or accepted more than 30 days ago (BR-USR-05): daily, by a function that sees every company.
+Schedule::command('invitations:prune')->daily()->onOneServer()->withoutOverlapping();

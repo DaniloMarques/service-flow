@@ -5,6 +5,11 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Redis;
 
+beforeEach(function (): void {
+    // Anything an earlier test of the run left in the cache database (the decoy hash of a failed login, for one)
+    Redis::connection('cache')->flushdb();
+});
+
 afterEach(function (): void {
     Redis::connection('queue')->flushdb();
     Redis::connection('session')->flushdb();

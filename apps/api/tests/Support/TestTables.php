@@ -6,15 +6,15 @@ use App\Support\Database\Rls;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Stand-ins for work_orders and idempotency_keys (MVP tables), created by the tests as sf_owner
- * with the same shape as data-model.md 5.1, 5.2 and 7.9, to test concurrency before the real tables exist.
+ * Stand-in for work_orders (a MVP table), created by the tests as sf_owner with the shape of data-model.md 5.1,
+ * to test concurrency before the real table exists. idempotency_keys is the real table.
  */
 final class TestTables
 {
     public static function create(): void
     {
         $owner = DB::connection('pgsql_owner');
-        $owner->unprepared('DROP TABLE IF EXISTS tests_attachments, tests_idempotency_keys, tests_work_orders');
+        $owner->unprepared('DROP TABLE IF EXISTS tests_attachments, tests_work_orders');
 
         // Same expression as data-model.md 5.1 (the ::text on the year is explicit; PostgreSQL 18 accepts it without).
         $owner->unprepared(<<<'SQL'
@@ -35,31 +35,8 @@ final class TestTables
             )
             SQL);
 
-        $owner->unprepared(<<<'SQL'
-            CREATE TABLE tests_idempotency_keys (
-                id uuid PRIMARY KEY DEFAULT uuidv7(),
-                company_id uuid NOT NULL REFERENCES companies (id),
-                user_id uuid NOT NULL,
-                route varchar(100) NOT NULL,
-                key varchar(255) NOT NULL,
-                request_hash char(64) NOT NULL,
-                response_status smallint,
-                response_body jsonb,
-                resource_type varchar(40),
-                resource_id uuid,
-                created_at timestamptz(6) NOT NULL DEFAULT now(),
-                expires_at timestamptz(6) NOT NULL,
-                UNIQUE (company_id, id),
-                UNIQUE (company_id, user_id, route, key),
-                FOREIGN KEY (company_id, user_id) REFERENCES company_user (company_id, user_id)
-            )
-            SQL);
-        $owner->unprepared('CREATE INDEX tests_idempotency_keys_expires_at ON tests_idempotency_keys (expires_at)');
-
         // Same policy and privileges the real tables get from the migration helper.
-        foreach (['tests_work_orders', 'tests_idempotency_keys'] as $table) {
-            DB::connection('pgsql_owner')->unprepared(self::policySql($table));
-        }
+        DB::connection('pgsql_owner')->unprepared(self::policySql('tests_work_orders'));
     }
 
     /**

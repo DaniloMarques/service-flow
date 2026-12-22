@@ -11,13 +11,14 @@ final class ParallelWorkers
 {
     /**
      * @param  list<list<array<string, mixed>>>  $tasksPerProcess  tasks run in sequence by each process
+     * @param  string|null  $script  the child process script (the order creations by default)
      * @return list<array<string, mixed>>
      */
-    public static function run(array $tasksPerProcess, float $bootSeconds = 4.0): array
+    public static function run(array $tasksPerProcess, float $bootSeconds = 4.0, ?string $script = null): array
     {
         $startAt = microtime(true) + $bootSeconds;
         $env = array_merge(getenv(), ['APP_ENV' => 'testing']);
-        $script = __DIR__.'/concurrency-worker.php';
+        $script ??= __DIR__.'/concurrency-worker.php';
 
         $processes = [];
         foreach ($tasksPerProcess as $tasks) {

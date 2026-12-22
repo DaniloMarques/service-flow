@@ -238,6 +238,7 @@ describe("access guard (proxy.ts)", () => {
     "/signup",
     "/forgot-password",
     "/reset-password/abc123",
+    "/invite/abc123",
     "/session-expired",
     "/session-revoked",
     "/service-unavailable",

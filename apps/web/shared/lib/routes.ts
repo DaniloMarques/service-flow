@@ -4,6 +4,7 @@ export const PUBLIC_PREFIXES = [
   "/signup",
   "/forgot-password",
   "/reset-password",
+  "/invite",
   "/session-expired",
   "/session-revoked",
   "/service-unavailable",

@@ -56,6 +56,20 @@ test('sf_app has only the minimum privileges on each table', function (): void {
         'audit_log_client_data' => ['SELECT', 'INSERT'],
         'password_reset_tokens' => ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
         'failed_jobs' => ['SELECT', 'INSERT', 'DELETE'],
+        'idempotency_keys' => ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+        'invitations' => ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+        'notifications' => ['SELECT', 'INSERT', 'UPDATE'],
+        'notification_attempts' => ['SELECT', 'INSERT'],
+        // soft delete only: the application never issues a DELETE on a customer or its parts (BR-CUS-13)
+        'customers' => ['SELECT', 'INSERT', 'UPDATE'],
+        'customer_contacts' => ['SELECT', 'INSERT', 'UPDATE'],
+        'customer_addresses' => ['SELECT', 'INSERT', 'UPDATE'],
+        'customer_assets' => ['SELECT', 'INSERT', 'UPDATE'],
+        // the catalog and the technician profile are archived, never deleted; the specialties are a plain list replaced as a whole
+        'service_categories' => ['SELECT', 'INSERT', 'UPDATE'],
+        'services' => ['SELECT', 'INSERT', 'UPDATE'],
+        'technicians' => ['SELECT', 'INSERT', 'UPDATE'],
+        'technician_specialties' => ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
     ];
 
     foreach ($expected as $table => $allowed) {

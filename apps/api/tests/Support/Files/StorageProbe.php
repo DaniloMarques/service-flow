@@ -47,6 +47,12 @@ final class StorageProbe
         return self::$keys[] = 'tests/'.Str::uuid()->toString();
     }
 
+    /** Makes the cleanup delete an object that the code under test created. */
+    public static function track(string $key): string
+    {
+        return self::$keys[] = $key;
+    }
+
     /** Uploads an object with the admin credentials (no presigned URL): a hostile or ordinary client of the bucket. */
     public static function putObject(string $key, string $body, string $contentType): void
     {

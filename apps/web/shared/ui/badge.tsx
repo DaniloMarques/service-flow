@@ -9,12 +9,12 @@ const badgeVariants = cva(
   {
     variants: {
       tone: {
-        neutral: "bg-badge-neutral-bg type-badge-neutral-fg",
-        info: "bg-badge-info-bg type-badge-info-fg",
-        success: "bg-badge-success-bg type-badge-success-fg",
-        attention: "bg-badge-attention-bg type-badge-attention-fg",
-        warning: "bg-badge-warning-bg type-badge-warning-fg",
-        critical: "bg-badge-critical-bg type-badge-critical-fg",
+        neutral: "bg-badge-neutral-bg text-badge-neutral-fg",
+        info: "bg-badge-info-bg text-badge-info-fg",
+        success: "bg-badge-success-bg text-badge-success-fg",
+        attention: "bg-badge-attention-bg text-badge-attention-fg",
+        warning: "bg-badge-warning-bg text-badge-warning-fg",
+        critical: "bg-badge-critical-bg text-badge-critical-fg",
       },
     },
     defaultVariants: { tone: "neutral" },
