@@ -6,7 +6,7 @@ import { expectNoA11yViolations } from "@/test/axe";
 import { json, makeMe, mockApi, problem } from "@/test/fixtures";
 import { renderSession } from "@/test/render";
 
-import { summary } from "./test-data";
+import { detail, summary } from "./test-data";
 import { WorkOrdersPage } from "./work-orders-page";
 
 const nav = vi.hoisted(() => ({
@@ -62,6 +62,7 @@ const COLUMNS = [
   column("assigned", [
     summary("3", {
       status: "assigned",
+      allowed_actions: ["schedule", "cancel"],
       priority: "high",
       is_overdue: true,
       due_at: "2026-12-01T21:00:00Z",
@@ -109,11 +110,11 @@ describe("quadro de ordens (SCR-09)", () => {
     expect(
       screen.getByRole("region", { name: "Concluída (0)" }),
     ).toBeInTheDocument();
-    // High is bold text, overdue is said in words, and there is no action button: the board is read only
+    // High is bold text and overdue is said in words; the one button is the next action of the order
     const assigned = screen.getByRole("region", { name: "Atribuída (1)" });
     expect(within(assigned).getByText("Alta")).toBeInTheDocument();
     expect(within(assigned).getByText(/Atrasada há/)).toBeInTheDocument();
-    expect(within(assigned).queryAllByRole("button")).toHaveLength(0);
+    expect(within(assigned).getAllByRole("button")).toHaveLength(1);
     expect(screen.getAllByText("Nenhuma ordem").length).toBeGreaterThanOrEqual(
       4,
     );
@@ -125,6 +126,45 @@ describe("quadro de ordens (SCR-09)", () => {
     );
     expect(Object.fromEntries(request.searchParams)).toEqual({ limit: "25" });
     await expectNoA11yViolations(container);
+  });
+
+  it("the button of a card reads the order and opens the same dialog as the detail; an order being executed has no button", async () => {
+    mockApi({
+      [BOARD]: json(200, {
+        data: {
+          columns: [
+            column("open", [
+              summary("1", { status: "open", allowed_actions: ["cancel"] }),
+              summary("2", { status: "completed", allowed_actions: ["close"] }),
+              summary("4", {
+                status: "in_progress",
+                allowed_actions: ["complete", "pause"],
+              }),
+            ]),
+          ],
+        },
+      }),
+      "GET /api/v1/work-orders/2": json(200, {
+        data: detail("2", { status: "completed", allowed_actions: ["close"] }),
+      }),
+      [TECHNICIANS]: technicians,
+    });
+    const user = userEvent.setup();
+    renderSession(<WorkOrdersPage />, DISPATCHER);
+
+    const open = await screen.findByRole("region", { name: "Aberta (3)" });
+    // "Cancelar" is never the action of a card, and nothing is offered to the office while the order is executed
+    expect(within(open).getAllByRole("button")).toHaveLength(1);
+    await user.click(
+      within(open).getByRole("button", { name: "Fechar (OS-2026-000002)" }),
+    );
+
+    await waitFor(
+      () => expect(screen.getByRole("alertdialog")).toBeInTheDocument(),
+      {
+        timeout: 3000,
+      },
+    );
   });
 
   it("'Carregar mais' of a column asks for the next cards by cursor, repeats the filters, and ends when there is no more", async () => {

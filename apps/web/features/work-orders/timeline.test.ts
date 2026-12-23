@@ -8,6 +8,53 @@ const ZONE = "America/Sao_Paulo";
 const as = (rows: unknown[]) => rows as HistoryEntry[];
 
 describe("a linha do tempo da ordem (US-WO-33)", () => {
+  it("says the name of the technician: who was assigned, and from whom to whom when it was changed", () => {
+    const event = { kind: "event", transition_code: null, to_status: null };
+    const lines = buildTimeline(
+      as([
+        entry("e2", {
+          ...event,
+          event_type: "reassigned",
+          occurred_at: "2026-12-20T13:00:00Z",
+          changes: {
+            technician_id: {
+              old: "t1",
+              new: "t2",
+              old_name: "Jonas Albuquerque",
+              new_name: "Marta Souza",
+            },
+          },
+        }),
+        entry("h1", {
+          transition_code: "T01",
+          from_status: "open",
+          to_status: "assigned",
+        }),
+        entry("e1", {
+          ...event,
+          event_type: "assigned",
+          changes: {
+            technician_id: {
+              old: null,
+              new: "t1",
+              old_name: null,
+              new_name: "Jonas Albuquerque",
+            },
+          },
+        }),
+      ]),
+      ZONE,
+    );
+
+    expect(lines.map((line) => line.text)).toEqual([
+      "Rafael Dias trocou o técnico da ordem",
+      "Rafael Dias atribuiu a ordem a Jonas Albuquerque",
+    ]);
+    expect(lines[0].details).toContain(
+      "Técnico: Jonas Albuquerque → Marta Souza",
+    );
+  });
+
   it("a transition is one line: who, what, from and to, the reason and the outcome", () => {
     const [line] = buildTimeline(
       as([

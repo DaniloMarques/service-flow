@@ -42,7 +42,7 @@ final class CreateWorkOrderComment
         }
 
         $id = DB::transaction(function () use ($actor, $workOrderId, $data, $visibility): string {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $this->guard->inStatus($order, $actor, 'comment', WorkOrderStatuses::WRITABLE, null);
 
             $comment = WorkOrderComment::query()->create([

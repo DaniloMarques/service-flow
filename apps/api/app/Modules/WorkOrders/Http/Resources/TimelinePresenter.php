@@ -14,11 +14,13 @@ use App\Support\Http\Instant;
  */
 final class TimelinePresenter
 {
-    private function __construct(private readonly bool $seesFinance) {}
+    /** @param  array<string, string>  $technicianNames  id of the profile => name */
+    private function __construct(private readonly bool $seesFinance, private readonly array $technicianNames) {}
 
-    public static function for(User $actor, PermissionChecker $permissions): self
+    /** @param  array<string, string>  $technicianNames */
+    public static function for(User $actor, PermissionChecker $permissions, array $technicianNames = []): self
     {
-        return new self($permissions->allows($actor, 'finance.view'));
+        return new self($permissions->allows($actor, 'finance.view'), $technicianNames);
     }
 
     /** @return array<string, mixed> */
@@ -49,6 +51,13 @@ final class TimelinePresenter
         $changes = is_string($row->changes) ? json_decode($row->changes, true) : null;
         if ($this->seesFinance && is_string($row->restricted_changes)) {
             $changes = [...(is_array($changes) ? $changes : []), ...(array) json_decode($row->restricted_changes, true)];
+        }
+
+        if (is_array($changes['technician_id'] ?? null)) {
+            foreach (['old', 'new'] as $side) {
+                $id = $changes['technician_id'][$side] ?? null;
+                $changes['technician_id'][$side.'_name'] = is_string($id) ? ($this->technicianNames[$id] ?? null) : null;
+            }
         }
 
         return is_array($changes) && $changes !== [] ? (object) $changes : null;

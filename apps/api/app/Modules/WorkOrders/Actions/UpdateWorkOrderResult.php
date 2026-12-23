@@ -39,7 +39,7 @@ final class UpdateWorkOrderResult
     public function handle(User $actor, string $workOrderId, array $body): WorkOrder
     {
         DB::transaction(function () use ($actor, $workOrderId, $body): void {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $this->guard->inStatus($order, $actor, 'update_result', ['in_progress', 'waiting', 'completed'], isset($body['expected_status']) ? (string) $body['expected_status'] : null);
 
             $summary = array_key_exists('result_summary', $body) ? $this->summary($body['result_summary']) : $order->result_summary;

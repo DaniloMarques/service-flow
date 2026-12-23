@@ -201,7 +201,8 @@ for (const [scheme, base] of schemes) {
 
       await page.waitForURL("**/session-expired**");
       assert.equal(path(page), "/session-expired?next=%2Fcustomers");
-      assert.match(await page.getByRole("status").innerText(), /Sua sessão terminou/);
+      // (the "Rendering..." indicator of `next dev` is also a role=status: pick ours by its text)
+      assert.match(await page.getByRole("status").filter({ hasText: "Sua sessão" }).innerText(), /Sua sessão terminou/);
       await page.getByLabel("E-mail").fill(users.ownerA);
       await page.getByLabel("Senha", { exact: true }).fill(env.password);
       await page.getByRole("button", { name: "Entrar" }).click();
@@ -270,8 +271,10 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
       await mine.page.getByRole("link", { name: "Clientes" }).click();
 
       await mine.page.waitForURL("**/session-revoked**");
-      assert.match(await mine.page.getByRole("status").innerText(), /Sua sessão foi encerrada/);
-      assert.doesNotMatch(await mine.page.getByRole("status").innerText(), /Sua sessão terminou/);
+      // (the "Rendering..." indicator of `next dev` is also a role=status: pick ours by its text)
+      const notice = mine.page.getByRole("status").filter({ hasText: "Sua sessão" });
+      assert.match(await notice.innerText(), /Sua sessão foi encerrada/);
+      assert.doesNotMatch(await notice.innerText(), /Sua sessão terminou/);
     } finally {
       await change(temporary, env.password);
     }
@@ -754,7 +757,7 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
     await dispatcher.page.getByText("Prioridade alta").waitFor();
     await dispatcher.page.getByText("O ar-condicionado da recepção não gela desde ontem.").waitFor();
     await dispatcher.page.getByText(/Avenida Paulista, 1000/).waitFor();
-    await dispatcher.page.getByText(/às 18:00/).waitFor();
+    await dispatcher.page.getByRole("region", { name: "Atendimento" }).getByText(/às 18:00/).waitFor();
     await dispatcher.page.getByRole("link", { name: "Editar" }).waitFor();
 
     // the list finds it by number, with the status and the priority
@@ -774,7 +777,8 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
     const column = dispatcher.page.getByRole("region", { name: /^Aberta \(/ });
     await column.waitFor();
     await column.getByRole("link", { name: `Abrir ordem ${number}` }).waitFor();
-    assert.equal(await column.getByRole("button", { name: /Atribuir|Agendar|Iniciar/ }).count(), 0, "the board is read only");
+    // its one button is the next action of the order (SCR-09); there is no drag and drop
+    await column.getByRole("button", { name: `Atribuir (${number})` }).waitFor();
 
     // the edition: the priority changes, and the customer cannot be changed in another status than open (here it is still open)
     await column.getByRole("link", { name: `Abrir ordem ${number}` }).click();
@@ -943,6 +947,18 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
         assert.ok(wide <= 0, `horizontal scroll of ${wide} px on ${route} at ${width} px: ${culprits.join(" | ")}`);
       }
 
+      // the office on a phone: the primary action and "Ações" in a bar fixed inside the screen (SCR-10)
+      await dispatcher.page.setViewportSize({ width, height: 900 });
+      await dispatcher.page.goto(new URL(`/work-orders/${orders.mine.id}`, base).href);
+      const officeBar = dispatcher.page.getByRole("toolbar", { name: "Ações da ordem" });
+      await officeBar.waitFor();
+      const officeBox = await officeBar.boundingBox();
+      assert.ok(officeBox.x >= 0 && officeBox.x + officeBox.width <= width + 0.5 && officeBox.y + officeBox.height <= 900.5, `the bar of the office is outside the screen at ${width} px`);
+      for (const button of await officeBar.getByRole("button").all()) assert.ok((await button.boundingBox()).height >= 44, "the buttons of the bar of the office are at least 44 px high");
+      await officeBar.getByRole("button", { name: "Ações" }).click();
+      await dispatcher.page.getByRole("menuitem", { name: "Cancelar ordem" }).waitFor();
+      await dispatcher.page.keyboard.press("Escape");
+
       // the dialogs of the workflow (a sheet on a phone) fit the width too, and the bar of the field is inside the screen
       await technician.page.setViewportSize({ width, height: 900 });
       await technician.page.goto(new URL(`/work-orders/${orders.mine.id}`, base).href);
@@ -970,16 +986,42 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
     return created;
   }
 
-  test("the full cycle through the screens: the Dispatcher creates, assigns and schedules; the Technician, in another browser, starts, pauses, resumes and concludes with a result; the Dispatcher closes; the history shows it all (E2E 7 to 9, US-WO-08 to 19, 33)", async () => {
+  test("the full cycle through the screens: the Dispatcher registers the customer and the address, creates, assigns and schedules; the Technician, in another browser, starts, pauses, resumes, comments, attaches, registers a material and concludes; the Dispatcher closes from the board; the panel and the history reflect it (E2E 3 and 7 to 9, US-CUS-01, US-WO-08 to 19, 25, 27, 31, 33, US-DSH-01, 02)", async () => {
     const stamp = Date.now();
     const owner = await signedIn(users.ownerA, "**/dashboard");
     const api = apiOf(owner.context, base);
-    const { customer, service } = await orderReferences(api, stamp, "Ciclo");
+    const { service } = await orderReferences(api, stamp, "Ciclo");
     const { mine: technicianA } = await technicianProfiles(api);
 
-    // the Dispatcher creates the order on the screen
     const dispatcher = await signedIn(users.dispatcherA, "**/dashboard");
     const page = dispatcher.page;
+    // what the panel counted before this order: the flows before this one leave orders of their own
+    const panel = async () => (await apiOf(dispatcher.context, base)("GET", "/dashboard"));
+    const before = await panel();
+    const cell = async (name, expected) => {
+      await page.goto(new URL("/dashboard", base).href);
+      await page.getByRole("region", { name: "Indicadores das ordens" }).getByRole("link", { name: new RegExp(`^${expected} ${name}, ver lista`) }).waitFor();
+    };
+
+    // the Dispatcher registers the customer with the address on the screen
+    const customer = { name: `E2E Cliente Ciclo tela ${stamp} Ltda` };
+    await page.goto(new URL("/customers/new", base).href);
+    await page.getByRole("heading", { level: 1, name: "Novo cliente" }).waitFor();
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("radio", { name: "Pessoa jurídica" }).check();
+    await page.getByLabel("Razão social").fill(customer.name);
+    await page.getByLabel("E-mail").fill(`e2e.ciclo.${stamp}@example.test`);
+    await page.getByLabel("Telefone").fill("(11) 99999-0000");
+    await page.getByLabel("CEP").fill("01310-100");
+    await page.getByLabel("Logradouro").fill("Avenida Paulista");
+    await page.getByLabel("Número").fill("1000");
+    await page.getByLabel("Cidade").fill("São Paulo");
+    await page.getByLabel("UF").selectOption("SP");
+    await page.getByRole("button", { name: "Salvar cliente" }).click();
+    await page.waitForURL(/\/customers\/[0-9a-f-]{36}$/);
+    await page.getByRole("heading", { level: 1, name: customer.name }).waitFor();
+
+    // and creates the order for it
     await page.goto(new URL("/work-orders/new", base).href);
     await page.getByRole("heading", { level: 1, name: "Nova ordem" }).waitFor();
     await page.waitForLoadState("networkidle");
@@ -992,6 +1034,9 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
     await page.waitForURL(/\/work-orders\/[0-9a-f-]{36}$/);
     const number = (await page.getByRole("heading", { level: 1 }).innerText()).trim();
     await page.locator("[data-status=open]").waitFor();
+    const orderPath = new URL(page.url()).pathname;
+    await cell("orde(?:m|ns) abertas?", before.open.total + 1);
+    await page.goto(new URL(orderPath, base).href);
 
     // assigns it to the technician (DLG-01): the order becomes Atribuída, and the status is announced
     await page.getByRole("button", { name: "Atribuir" }).click();
@@ -1034,6 +1079,19 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
     await bar.getByRole("button", { name: "Retomar atendimento" }).click();
     await tech.locator("[data-status=in_progress]").waitFor();
 
+    // a comment, a photo and a material, before the conclusion
+    await tech.getByLabel("Novo comentário").fill("Compressor conferido no local.");
+    await tech.getByRole("button", { name: "Comentar" }).click();
+    await tech.getByRole("region", { name: /Comentários/ }).getByText("Compressor conferido no local.").waitFor();
+    await tech.getByTestId("file-Adicionar arquivo").setInputFiles({ name: "compressor.png", mimeType: "image/png", buffer: PNG });
+    await tech.getByRole("region", { name: /Anexos/ }).getByText(/Disponível ·/).first().waitFor({ timeout: 45_000 });
+    await tech.getByRole("button", { name: "Adicionar material" }).click();
+    const material = tech.getByRole("dialog", { name: "Adicionar material" });
+    await material.getByLabel("Descrição").fill("Capacitor 45 uF");
+    await material.getByLabel("Quantidade").fill("1");
+    await material.getByRole("button", { name: "Salvar material" }).click();
+    await tech.getByRole("region", { name: /Materiais/ }).getByText("Capacitor 45 uF").waitFor();
+
     // concludes with the result (DLG-04): the summary and the outcome are required
     await bar.getByRole("button", { name: "Concluir" }).click();
     const conclude = tech.getByRole("dialog", { name: "Concluir atendimento" });
@@ -1047,13 +1105,17 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
     assert.equal(await tech.getByRole("toolbar", { name: "Ações da ordem em campo" }).count(), 0, "a completed order has no bar of the field");
     await tech.getByText("Troca do capacitor de partida e teste de operação.").waitFor();
 
-    // the Dispatcher closes it (DLG-07): read only from then on, with the banner
-    await page.reload();
-    await page.locator("[data-status=completed]").waitFor();
-    await page.getByRole("button", { name: "Fechar", exact: true }).click();
+    // the panel counts it as concluded; the Dispatcher closes it (DLG-07) from the button of the card on the board: read only from then on
+    await cell("orde(?:m|ns) concluídas? no período", before.completed.total + 1);
+    await page.goto(new URL("/work-orders?view=board", base).href);
+    await page.getByRole("button", { name: `Fechar (${number})` }).click();
     const close = page.getByRole("alertdialog", { name: "Fechar a ordem?" });
     await close.getByLabel(/Nota/).fill("Cliente satisfeito com o atendimento.");
     await close.getByRole("button", { name: "Fechar ordem" }).click();
+    await page.getByRole("button", { name: `Fechar (${number})` }).waitFor({ state: "detached" });
+    await cell("orde(?:m|ns) concluídas? no período", before.completed.total + 1);
+    assert.equal((await panel()).open.total, before.open.total);
+    await page.goto(new URL(orderPath, base).href);
     await page.locator("[data-status=closed]").waitFor();
     await page.getByText("Ordem fechada. Ela é somente para consulta.").waitFor();
     assert.equal(await page.getByRole("button", { name: "Mais ações" }).count(), 0);
@@ -1061,10 +1123,11 @@ describe("browser flows (HTTP only)", { timeout: 300_000 }, () => {
 
     // the history has every step, newest first, with who did it
     const history = page.getByRole("region", { name: "Histórico" });
-    for (const text of [/fechou a ordem/, /concluiu o atendimento/, /retomou o atendimento/, /pausou o atendimento/, /iniciou o atendimento/, /agendou a visita para/, /atribuiu a ordem a um técnico/, /criou a ordem/])
+    for (const text of [/fechou a ordem/, /concluiu o atendimento/, /retomou o atendimento/, /pausou o atendimento/, /iniciou o atendimento/, /agendou a visita para/, new RegExp(`atribuiu a ordem a ${technicianA.name}`), /criou a ordem/])
       await history.getByText(text).first().waitFor();
     await history.getByText("Motivo: Aguardando peça").waitFor();
     await history.getByText("Resultado: Resolvido").waitFor();
+    for (const text of [/comentou/, /anexou um arquivo/, /registrou um material/]) await history.getByText(text).first().waitFor();
     const lines = await history.getByRole("listitem").allInnerTexts();
     assert.match(lines[0], /fechou a ordem/);
     assert.match(lines.at(-1), /criou a ordem/);

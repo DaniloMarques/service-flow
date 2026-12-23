@@ -19,7 +19,7 @@ class WorkOrderHistoryController extends Controller
         assert($actor instanceof User);
         $page = $request->cursorQuery();
         $slice = $timeline->page($actor, $workOrderId, $page);
-        $presenter = TimelinePresenter::for($actor, $permissions);
+        $presenter = TimelinePresenter::for($actor, $permissions, $timeline->technicianNames($slice['rows']));
 
         return response()->json([
             'data' => $slice['rows']->map(fn ($row): array => $presenter->entry($row))->all(),

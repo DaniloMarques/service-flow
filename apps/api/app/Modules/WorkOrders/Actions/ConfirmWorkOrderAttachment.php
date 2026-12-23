@@ -38,7 +38,7 @@ final class ConfirmWorkOrderAttachment
     public function handle(User $actor, string $workOrderId, string $attachmentId): WorkOrderAttachment
     {
         DB::transaction(function () use ($actor, $workOrderId, $attachmentId): void {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $this->guard->inStatus($order, $actor, 'attach', WorkOrderStatuses::WRITABLE, null);
 
             $attachment = $this->attachments->lock((string) $order->getKey(), $attachmentId);

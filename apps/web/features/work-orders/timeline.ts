@@ -28,7 +28,12 @@ const COMPANIONS: Record<string, readonly string[]> = {
   T18: ["reopened"],
 };
 
-type Change = { old?: unknown; new?: unknown };
+type Change = {
+  old?: unknown;
+  new?: unknown;
+  old_name?: string | null;
+  new_name?: string | null;
+};
 
 function changesOf(entry: HistoryEntry): Record<string, Change> {
   return (entry.changes ?? {}) as Record<string, Change>;
@@ -90,6 +95,18 @@ function eventDetails(entry: HistoryEntry, timeZone: string): string[] {
       .map((field) => m.workflow.historyFields[field] ?? field);
     if (named.length > 0) lines.push(named.join(", "));
   }
+  const technician = changes.technician_id;
+  if (technician?.old_name) {
+    lines.push(
+      technician.new_name
+        ? m.workflow.historyChange(
+            m.workflow.historyTechnician,
+            technician.old_name,
+            technician.new_name,
+          )
+        : `${m.workflow.historyTechnician}: ${technician.old_name}`,
+    );
+  }
   if (entry.reason) lines.push(m.workflow.historyReason(entry.reason));
   return lines;
 }
@@ -127,6 +144,13 @@ export function buildTimeline(
     if (entry.kind === "status_change") {
       const code = entry.transition_code ?? "";
       let text = `${who} ${m.workflow.historyTransition[code] ?? m.workflow.historyEvent.field_updated}`;
+      const assigned = (extra.get(entry.id) ?? []).find(
+        (event) => event.event_type === "assigned",
+      );
+      const name = assigned
+        ? changesOf(assigned).technician_id?.new_name
+        : null;
+      if (name) text = `${who} ${m.workflow.historyAssignedTo(name)}`;
       const scheduled = (extra.get(entry.id) ?? []).find(
         (event) => event.event_type === "scheduled",
       );
@@ -159,9 +183,13 @@ export function buildTimeline(
         );
       items.push({ id: entry.id, text, details, at: entry.occurred_at });
     } else {
+      const name = changesOf(entry).technician_id?.new_name;
       items.push({
         id: entry.id,
-        text: `${who} ${m.workflow.historyEvent[entry.event_type] ?? entry.event_type}`,
+        text:
+          entry.event_type === "assigned" && name
+            ? `${who} ${m.workflow.historyAssignedTo(name)}`
+            : `${who} ${m.workflow.historyEvent[entry.event_type] ?? entry.event_type}`,
         details: eventDetails(entry, timeZone),
         at: entry.occurred_at,
       });

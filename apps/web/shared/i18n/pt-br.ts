@@ -937,8 +937,9 @@ export const m = {
     emptyNoDueBody: "Todas as ordens em aberto têm prazo definido.",
     // Board (SCR-09)
     boardTitle: "Quadro de ordens",
+    cardAction: (action: string, number: string) => `${action} (${number})`,
     boardHint:
-      "O quadro é só para consulta. Abra a ordem para ver os detalhes.",
+      "Sem arrastar: use o botão do cartão ou abra a ordem para as demais ações.",
     showClosed: "Mostrar fechadas e canceladas",
     column: "Coluna",
     columnTitle: (status: string, total: number) => `${status} (${total})`,
@@ -1265,6 +1266,8 @@ export const m = {
       complete: "Concluir",
     } as Record<string, string>,
     fieldBarLabel: "Ações da ordem em campo",
+    officeBarLabel: "Ações da ordem",
+    officeMenu: "Ações",
     actionsLabel: "Ações da ordem",
     // What the screen says after an action, and announces (a11y: the status is told, the focus goes to the title)
     done: {
@@ -1411,6 +1414,8 @@ export const m = {
       T17: "fechou a ordem",
       T18: "reabriu a ordem",
     } as Record<string, string>,
+    historyTechnician: "Técnico",
+    historyAssignedTo: (name: string) => `atribuiu a ordem a ${name}`,
     historyEvent: {
       created: "criou a ordem",
       assigned: "atribuiu a ordem a um técnico",

@@ -81,7 +81,7 @@ final class CreateWorkOrderAttachment
     /** @param  array<string, mixed>  $data */
     private function create(User $actor, string $workOrderId, array $data, string $visibility): IdempotentResponse
     {
-        $order = $this->locks->lock($workOrderId);
+        $order = $this->locks->lock($workOrderId, $actor);
         $this->guard->inStatus($order, $actor, 'attach', WorkOrderStatuses::WRITABLE, null);
 
         if (WorkOrderAttachment::query()->where('work_order_id', $order->getKey())->whereNull('deleted_at')->count() >= self::LIMIT) {

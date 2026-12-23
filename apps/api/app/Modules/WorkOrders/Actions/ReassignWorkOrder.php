@@ -42,7 +42,7 @@ final class ReassignWorkOrder
     public function handle(User $actor, string $workOrderId, array $body): WorkOrder
     {
         DB::transaction(function () use ($actor, $workOrderId, $body): void {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $this->guard->inStatus($order, $actor, 'reassign', ['assigned', 'scheduled', 'waiting'], (string) ($body['expected_status'] ?? ''));
 
             $fields = new ActionFields($body);

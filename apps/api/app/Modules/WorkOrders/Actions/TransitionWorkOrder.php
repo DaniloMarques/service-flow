@@ -59,7 +59,7 @@ final class TransitionWorkOrder
     public function handle(User $actor, string $workOrderId, string $action, array $body): WorkOrder
     {
         DB::transaction(function () use ($actor, $workOrderId, $action, $body): void {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $code = $this->guard->transition($order, $actor, $action, (string) ($body['expected_status'] ?? ''));
 
             foreach (Workflow::permissionsOf($code) as $permission) {

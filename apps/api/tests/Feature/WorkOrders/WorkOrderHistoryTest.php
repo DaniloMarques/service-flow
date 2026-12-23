@@ -3,6 +3,7 @@
 use App\Modules\Audit\Actions\RecordAuditEvent;
 use App\Modules\Identity\Models\CompanyUser;
 use App\Modules\Identity\Models\User;
+use App\Modules\Workforce\Models\Technician;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\Support\Flow;
@@ -216,4 +217,18 @@ test('the timeline is the same for the Owner, the Administrator and the Dispatch
 
     $customerRole = SignedIn::as($this, $this->a, 'customer');
     $customerRole->get("/api/v1/work-orders/$id/history")->assertForbidden();
+});
+
+test('the events about the technician carry the names, also of an archived profile, next to the ids (SCR-10)', function (): void {
+    $id = Flow::order($this->a, $this->fx, 'assigned', $this->tech);
+    $this->owner->post("/api/v1/work-orders/$id/reassign", ['expected_status' => 'assigned', 'technician_id' => $this->tech2, 'reason' => 'Troca de escala.'])->assertOk();
+    // the technician who lost the order is archived afterwards: the line of the history keeps the name
+    $this->owner->post("/api/v1/technicians/$this->tech/archive")->assertNoContent();
+
+    $response = $this->owner->get("/api/v1/work-orders/$id/history");
+    OpenApiContract::assertOperation($response, 'listWorkOrderHistory', 200);
+    $change = collect($response->json('data'))->firstWhere('event_type', 'reassigned')['changes']['technician_id'];
+    $name = fn (string $profile): string => $this->a->run(fn (): string => (string) User::query()->whereKey(Technician::withTrashed()->whereKey($profile)->value('user_id'))->value('name'));
+
+    expect($change)->toMatchArray(['old' => $this->tech, 'new' => $this->tech2, 'old_name' => $name($this->tech), 'new_name' => $name($this->tech2)]);
 });

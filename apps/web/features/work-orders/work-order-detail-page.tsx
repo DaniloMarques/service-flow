@@ -16,7 +16,6 @@ import {
   StatusBadge,
 } from "@/shared/patterns";
 import { useSession } from "@/shared/session";
-import { cn } from "@/shared/lib/utils";
 import { Alert } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Card, CardTitle } from "@/shared/ui/card";
@@ -151,7 +150,7 @@ function OrderDetail({ order }: { order: WorkOrder }) {
   }, [workflow.announced]);
 
   return (
-    <div ref={headingRef} className={cn(technician && "max-lg:pb-24")}>
+    <div ref={headingRef} className="max-lg:pb-24">
       <PageHeader
         title={order.number}
         back={

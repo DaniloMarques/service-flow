@@ -42,7 +42,7 @@ final class DeleteWorkOrderAttachment
     public function handle(User $actor, string $workOrderId, string $attachmentId): void
     {
         $key = DB::transaction(function () use ($actor, $workOrderId, $attachmentId): string {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $this->guard->inStatus($order, $actor, 'attach', WorkOrderStatuses::WRITABLE, null);
 
             $attachment = $this->attachments->lock((string) $order->getKey(), $attachmentId);

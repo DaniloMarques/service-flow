@@ -904,3 +904,31 @@ describe("SCR-10, ações do escritório guiadas por allowed_actions", () => {
     expect(document.querySelector("[data-status=completed]")).not.toBeNull();
   });
 });
+
+describe("SCR-10 no celular, papéis de escritório", () => {
+  it("shows a fixed bar with the primary action and 'Ações' with all the others", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    mockApi({
+      [HISTORY]: history([]),
+      [ONE]: json(200, {
+        data: order("scheduled", ["reschedule", "start", "cancel", "edit"]),
+      }),
+    });
+    const user = userEvent.setup();
+    renderSession(<WorkOrderDetailPage id="7" />, OFFICE);
+
+    const bar = await screen.findByRole("toolbar", { name: "Ações da ordem" });
+    expect(
+      within(bar)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Reagendar", "Ações"]);
+    await user.click(within(bar).getByRole("button", { name: "Ações" }));
+    for (const name of ["Iniciar", "Editar", "Cancelar ordem"])
+      expect(await screen.findByRole("menuitem", { name })).toBeInTheDocument();
+  });
+});

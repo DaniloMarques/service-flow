@@ -51,7 +51,7 @@ final class SaveWorkOrderMaterial
         $this->costAllowed($actor, ($data['unit_cost'] ?? null) !== null);
 
         $id = DB::transaction(function () use ($actor, $workOrderId, $data): string {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $this->guard->inStatus($order, $actor, 'register_material', WorkOrderStatuses::MATERIALS, null);
 
             $values = $this->values($data, []);
@@ -78,7 +78,7 @@ final class SaveWorkOrderMaterial
         $this->costAllowed($actor, array_key_exists('unit_cost', $data));
 
         DB::transaction(function () use ($actor, $workOrderId, $materialId, $data): void {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $this->guard->inStatus($order, $actor, 'register_material', WorkOrderStatuses::MATERIALS, null);
 
             $material = $this->materials->lock((string) $order->getKey(), $materialId);
@@ -101,7 +101,7 @@ final class SaveWorkOrderMaterial
     public function remove(User $actor, string $workOrderId, string $materialId): void
     {
         DB::transaction(function () use ($actor, $workOrderId, $materialId): void {
-            $order = $this->locks->lock($workOrderId);
+            $order = $this->locks->lock($workOrderId, $actor);
             $this->guard->inStatus($order, $actor, 'register_material', WorkOrderStatuses::MATERIALS, null);
 
             $material = $this->materials->lock((string) $order->getKey(), $materialId);

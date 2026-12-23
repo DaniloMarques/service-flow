@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { m } from "@/shared/i18n";
@@ -147,11 +148,28 @@ function ActionButton({
   );
 }
 
+const NARROW = "(max-width: 1023px)";
+
+/** Below the `lg` breakpoint. Rendering one layout or the other keeps a single button per action in the document. */
+function useNarrow(): boolean {
+  return React.useSyncExternalStore(
+    (notify) => {
+      const media = window.matchMedia?.(NARROW);
+      media?.addEventListener("change", notify);
+      return () => media?.removeEventListener("change", notify);
+    },
+    () => window.matchMedia?.(NARROW).matches ?? false,
+    () => false,
+  );
+}
+
 /**
  * The actions of the office in the header of SCR-10: the secondary ones, the menu "Mais ações" and, last, the
  * primary one. They come from `allowed_actions` of the order, so what the status or the permission do not allow is not a button.
  */
 export function OfficeActions({ workflow }: { workflow: OrderWorkflow }) {
+  const narrow = useNarrow();
+  const router = useRouter();
   const plan = planOffice(
     workflow.order.status,
     workflow.order.allowed_actions,
@@ -163,6 +181,41 @@ export function OfficeActions({ workflow }: { workflow: OrderWorkflow }) {
     destructive: action === "cancel",
     onSelect: () => workflow.choose(action),
   }));
+
+  // On a phone the header has no room: the primary action and "Ações" (all the others) sit in a bar fixed at the foot of the screen (SCR-10, O/A/D)
+  if (narrow) {
+    const others: MenuAction[] = [
+      ...plan.secondary.map((action) => ({
+        key: action,
+        label: m.workflow.action[action] ?? action,
+        onSelect: () =>
+          action === "edit"
+            ? router.push(`/work-orders/${workflow.order.id}/edit`)
+            : workflow.choose(action),
+      })),
+      ...menu,
+    ];
+    if (!plan.primary && others.length === 0) return null;
+    return (
+      <div
+        role="toolbar"
+        aria-label={m.workflow.officeBarLabel}
+        className="fixed inset-x-0 bottom-0 z-(--z-index-header) flex gap-2 border-t border-border-default bg-bg-surface-default p-3 *:flex-1 [&_button]:h-(--size-control-lg) [&_button]:w-full"
+      >
+        {plan.primary ? (
+          <div>
+            <ActionButton
+              workflow={workflow}
+              action={plan.primary}
+              variant="primary"
+              size="lg"
+            />
+          </div>
+        ) : null}
+        <ActionsMenu actions={others} label={m.workflow.officeMenu} />
+      </div>
+    );
+  }
 
   return (
     <>

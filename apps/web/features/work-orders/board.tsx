@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { m } from "@/shared/i18n";
 import {
@@ -25,11 +25,20 @@ import { Skeleton } from "@/shared/ui/skeleton";
 import {
   getBoard,
   getBoardColumn,
+  getWorkOrder,
   type BoardColumn,
   type Query,
+  type WorkOrder,
   type WorkOrderSummary,
 } from "./api";
+import { planOffice } from "./actions";
 import { appliedFilterNames, FilterBar } from "./filter-bar";
+import {
+  ActionFailure,
+  useOrderWorkflow,
+  WorkflowDialogs,
+} from "./order-actions";
+import type { ActionName } from "./workflow-api";
 import { elapsedText } from "./zoned";
 
 const BOARD_CONFIG: ListConfig = {
@@ -49,8 +58,8 @@ const LIMIT = 25;
 
 /**
  * A card of the board: white, with no color of the column and no side stripe. The priority shows only when it is High
- * (bold text) or Urgent (the one badge), the visit when there is one, and "Atrasada" in words. The whole card is one link to the order:
- * the board is read only, so it has no action button until the workflow arrives.
+ * (bold text) or Urgent (the one badge), the visit when there is one, and "Atrasada" in words. The content is one link to the order, and
+ * below it the next action the person may take (SCR-09); there is no drag and drop.
  */
 function Card({ order }: { order: WorkOrderSummary }) {
   return (
@@ -88,7 +97,82 @@ function Card({ order }: { order: WorkOrderSummary }) {
           </span>
         ) : null}
       </Link>
+      <CardAction order={order} />
     </li>
+  );
+}
+
+/**
+ * The one button of the card: the primary action of the order (none while it is being executed), opening the same dialog of the detail.
+ * The dialogs need the whole order, which is read when the button is pressed.
+ */
+function CardAction({ order }: { order: WorkOrderSummary }) {
+  const queryClient = useQueryClient();
+  const [attempt, setAttempt] = React.useState(0);
+  const load = useMutation({
+    mutationFn: () =>
+      queryClient.fetchQuery({
+        queryKey: ["work-orders", "detail", order.id],
+        queryFn: () => getWorkOrder(order.id),
+        staleTime: 0,
+      }),
+    onSuccess: () => setAttempt((count) => count + 1),
+  });
+  const action =
+    order.status === "in_progress"
+      ? null
+      : planOffice(order.status, order.allowed_actions).primary;
+  if (!action) return null;
+
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      <Button
+        size="sm"
+        className="w-full max-md:h-11"
+        loading={load.isPending}
+        disabled={load.isPending}
+        aria-label={m.workOrders.cardAction(
+          m.workflow.action[action] ?? action,
+          order.number,
+        )}
+        onClick={() => load.mutate()}
+      >
+        {m.workflow.action[action]}
+      </Button>
+      {load.error ? (
+        <Alert tone="critical" role="alert">
+          {errorMessage(load.error)}
+        </Alert>
+      ) : null}
+      {load.data && attempt > 0 ? (
+        <CardWorkflow key={attempt} order={load.data} action={action} />
+      ) : null}
+    </div>
+  );
+}
+
+function CardWorkflow({
+  order,
+  action,
+}: {
+  order: WorkOrder;
+  action: ActionName;
+}) {
+  const workflow = useOrderWorkflow(order);
+  const chosen = React.useRef(false);
+  const { choose } = workflow;
+
+  React.useEffect(() => {
+    if (chosen.current) return;
+    chosen.current = true;
+    choose(action);
+  }, [action, choose]);
+
+  return (
+    <>
+      <ActionFailure workflow={workflow} />
+      <WorkflowDialogs workflow={workflow} />
+    </>
   );
 }
 
@@ -102,10 +186,13 @@ function Column({
   query: Query;
   hiddenOnMobile: boolean;
 }) {
-  const [more, setMore] = React.useState<{
+  const [loaded, setMore] = React.useState<{
+    of: BoardColumn;
     items: WorkOrderSummary[];
     cursor: string | null;
   } | null>(null);
+  // Pages loaded before the board was read again (after an action) are dropped: a card may have changed column
+  const more = loaded?.of === column ? loaded : null;
   const items = [...column.items, ...(more?.items ?? [])];
   const cursor = more ? more.cursor : column.next_cursor;
   const label = m.status[column.status];
@@ -119,6 +206,7 @@ function Column({
       }),
     onSuccess: (page) =>
       setMore({
+        of: column,
         items: [...(more?.items ?? []), ...page.items],
         cursor: page.nextCursor,
       }),

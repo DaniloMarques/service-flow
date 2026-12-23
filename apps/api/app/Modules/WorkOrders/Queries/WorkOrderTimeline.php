@@ -4,6 +4,7 @@ namespace App\Modules\WorkOrders\Queries;
 
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\TenantContext;
+use App\Modules\Workforce\Models\Technician;
 use App\Support\Http\Listing\CursorQuery;
 use App\Support\Http\Listing\CursorResponse;
 use Illuminate\Support\Collection;
@@ -28,6 +29,29 @@ final class WorkOrderTimeline
         private readonly WorkOrderLookup $orders,
         private readonly TenantContext $tenant,
     ) {}
+
+    /**
+     * The names of the technician profiles that the events of a page point at (`assigned`, `unassigned`, `reassigned`), archived ones included:
+     * the audit event keeps only the ids, and the line of the history says who.
+     *
+     * @param  Collection<int, \stdClass>  $rows
+     * @return array<string, string> id of the profile => name
+     */
+    public function technicianNames(Collection $rows): array
+    {
+        $ids = $rows->flatMap(function (\stdClass $row): array {
+            $change = is_string($row->changes) ? (json_decode($row->changes, true)['technician_id'] ?? null) : null;
+
+            return is_array($change) ? array_values(array_filter([$change['old'] ?? null, $change['new'] ?? null], 'is_string')) : [];
+        })->unique()->values();
+
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        return Technician::withTrashed()->join('users', 'users.id', '=', 'technicians.user_id')
+            ->whereIn('technicians.id', $ids)->pluck('users.name', 'technicians.id')->all();
+    }
 
     /**
      * @return array{rows: Collection<int, \stdClass>, has_more: bool, next_cursor: string|null}

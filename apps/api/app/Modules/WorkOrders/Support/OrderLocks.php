@@ -3,7 +3,9 @@
 namespace App\Modules\WorkOrders\Support;
 
 use App\Modules\Customers\Models\Customer;
+use App\Modules\Identity\Models\User;
 use App\Modules\WorkOrders\Models\WorkOrder;
+use App\Modules\WorkOrders\Policies\WorkOrderPolicy;
 use App\Modules\WorkOrders\Queries\WorkOrderLookup;
 use App\Support\Http\ProblemException;
 use Illuminate\Support\Str;
@@ -20,14 +22,16 @@ use Illuminate\Support\Str;
  */
 final class OrderLocks
 {
-    public function __construct(private readonly WorkOrderLookup $lookup) {}
+    public function __construct(private readonly WorkOrderLookup $lookup, private readonly WorkOrderPolicy $policy) {}
 
     /**
      * Call it inside the transaction of the action. The order that comes back is locked `FOR UPDATE` and is the state every later check reads.
+     * The visibility is checked again on the locked row: the controller checked it before the transaction, and a reassignment may have
+     * committed in between (BR-PER-04).
      *
      * @throws ProblemException 404
      */
-    public function lock(string $workOrderId): WorkOrder
+    public function lock(string $workOrderId, User $actor): WorkOrder
     {
         if (! Str::isUuid($workOrderId)) {
             throw new ProblemException('not_found');
@@ -39,6 +43,10 @@ final class OrderLocks
         $order = $this->lookup->lock($workOrderId);
         if ($order->customer_id !== $peek->customer_id) {
             $this->customer($order->customer_id);
+        }
+
+        if (! $this->policy->view($actor, $order)) {
+            throw new ProblemException('not_found');
         }
 
         return $order;
