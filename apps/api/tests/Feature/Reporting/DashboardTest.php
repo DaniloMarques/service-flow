@@ -165,6 +165,14 @@ test('BR-DASH-00 b: the period ignores the open orders (a snapshot) and the filt
     }
 });
 
+test('a NUL byte, bytes that are not UTF-8 and a list where a text is expected in the query are a 422 on the field, never a 500', function (): void {
+    $failures = [];
+    foreach (['from=2026-12%0001', 'to=%FF', 'priority=ur%00gent', 'priority=%FF', 'technician_id=a%00b', 'service_id=%FF', 'from[]=2026-12-01', 'to[a]=1', 'priority[]=low'] as $bad) {
+        $failures[$bad] = $this->disp->get("/api/v1/dashboard?$bad")->status();
+    }
+    expect(array_filter($failures, fn (int $status): bool => $status !== 422))->toBe([]);
+});
+
 test('AC-DSH-03-01 and AC-WO-35-01: overdue is the definition of BR-WO-14 on the manual deadline, at 12:00 UTC the table of the scenario holds, and the list and the detail say the same', function (): void {
     $now = freeze('2026-12-18 12:00:00');
     $created = $now->subDays(3);
@@ -385,7 +393,7 @@ test('BR-DASH-12: the number of queries does not grow with the orders', function
     }
     $many = $queries();
 
-    expect($many)->toBe($few)->and($few)->toBeLessThanOrEqual(12);
+    expect($many)->toBe($few)->and($few)->toBeLessThanOrEqual(13);
 });
 
 test('the panel is read-only: it writes no order, no audit event and no idempotency key', function (): void {

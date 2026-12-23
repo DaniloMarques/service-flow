@@ -201,6 +201,87 @@ export const m = {
     technician: "Técnico",
     customer: "Cliente",
   } as Record<string, string>,
+  dashboard: {
+    title: "Painel",
+    titleTechnician: "Resumo",
+    filtersLabel: "Filtros do painel",
+    filtersToggle: (count: number) =>
+      count > 0 ? `Filtros (${count})` : "Filtros",
+    period: "Período",
+    periodThisMonth: "Mês corrente",
+    periodLastMonth: "Mês anterior",
+    periodLast7: "Últimos 7 dias",
+    periodLast30: "Últimos 30 dias",
+    periodCustom: "Personalizado",
+    periodFrom: "De",
+    periodTo: "Até",
+    periodRange: (from: string, to: string) => `${from} a ${to}`,
+    periodError:
+      "Escolha um período de até 366 dias, com o início antes do fim.",
+    technicianAll: "Técnico: todos",
+    technicianLabel: "Técnico",
+    serviceAll: "Serviço: todos",
+    serviceLabel: "Serviço",
+    priorityLabel: "Prioridade",
+    clearFilters: "Limpar filtros",
+    indicatorsLabel: "Indicadores das ordens",
+    open: "Abertas",
+    inProgress: "Em andamento",
+    completed: "Concluídas",
+    overdue: "Atrasadas",
+    noData: "-",
+    noDataSpoken: "sem dados",
+    openLabelShort: {
+      open: "abertas",
+      assigned: "atribuídas",
+      scheduled: "agendadas",
+    },
+    runningShort: "em execução",
+    waitingShort: "aguardando",
+    openDetailTechnician: (assigned: number, scheduled: number) =>
+      `${assigned} atribuídas, ${scheduled} agendadas`,
+    inProgressDetail: (running: number, waiting: number) =>
+      `${running} em execução, ${waiting} aguardando`,
+    completedDetail: (range: string) => `no período, ${range}`,
+    withoutDueDate: (count: number) =>
+      count === 1 ? "1 ativa sem prazo" : `${count} ativas sem prazo`,
+    withoutDueDateHint: "Defina prazos para acompanhar os atrasos.",
+    cellName: (count: number, label: string, detail: string) =>
+      `${count} ${label}, ${detail}`,
+    cellLinkName: (label: string, count: number) =>
+      `${count} ${label}, ver lista`,
+    cellLabelOpen: (count: number) =>
+      count === 1 ? "ordem aberta" : "ordens abertas",
+    cellLabelInProgress: (count: number) =>
+      count === 1 ? "ordem em andamento" : "ordens em andamento",
+    cellLabelCompleted: (count: number) =>
+      count === 1
+        ? "ordem concluída no período"
+        : "ordens concluídas no período",
+    cellLabelOverdue: (count: number) =>
+      count === 1 ? "ordem atrasada" : "ordens atrasadas",
+    longestTitle: "Atrasadas há mais tempo",
+    longestEmpty: "Nenhuma ordem atrasada.",
+    overdueFor: (text: string) => `há ${text}`,
+    longestItem: (number: string, customer: string, text: string) =>
+      `${number}, ${customer}, atrasada há ${text}`,
+    seeAllOverdue: "Ver todas as atrasadas",
+    barsTitle: "Ordens ativas por status",
+    barsCaption: "Quantidade de ordens ativas por status",
+    barRow: (status: string, count: number) => `${status}: ${count}`,
+    emptyTitle: "Nenhuma ordem",
+    emptyBody: "As ordens ativas aparecem aqui assim que forem criadas.",
+    emptyTechnicianTitle: "Nenhuma ordem atribuída a você",
+    emptyTechnicianBody:
+      "Quando uma ordem for atribuída a você, o resumo aparece aqui.",
+    newOrder: "Nova ordem",
+    loading: "Carregando o painel",
+    error: "Não foi possível carregar o painel",
+    retry: "Tentar novamente",
+    updatedAt: (time: string) => `Atualizado às ${time}`,
+    cacheHint: "Os números podem levar até 1 minuto para refletir uma mudança.",
+    myOrders: "Ver minhas ordens",
+  },
   home: {
     dashboardTitle: "Painel",
     myWorkTitle: "Minhas ordens",
@@ -831,6 +912,9 @@ export const m = {
     chipTechnician: (name: string) => `Técnico: ${name}`,
     chipCustomer: (name: string) => `Cliente: ${name}`,
     chipSearch: (term: string) => `Busca: ${term}`,
+    chipService: (name: string) => `Serviço: ${name}`,
+    chipCompleted: (from: string, to: string) =>
+      `Concluídas de ${from} a ${to}`,
     colNumber: "Número",
     colCustomer: "Cliente e serviço",
     colStatus: "Status",

@@ -94,9 +94,16 @@ final class DashboardIndicators
     /** @return list<array{id: string, number: string, customer_name: string, due_at: string, overdue_minutes: int}> */
     private function longestOverdue(User $actor, DashboardFilters $filters, CarbonImmutable $now): array
     {
-        $query = $this->orders->summaries($actor);
-        $this->listing->apply($query, $filters->orderFilters(), $actor);
-        Overdue::scope($query, $now);
+        // The five first, from the table alone (the partial index of the deadline orders them), then their names: the joins touch five rows, not every overdue order
+        $ids = WorkOrder::query();
+        $this->orders->visibleTo($ids, $actor);
+        $this->listing->apply($ids, $filters->orderFilters(), $actor);
+        $ids = Overdue::scope($ids, $now)->orderBy('work_orders.due_at')->orderBy('work_orders.number_seq')->limit(5)->pluck('work_orders.id')->all();
+        if ($ids === []) {
+            return [];
+        }
+
+        $query = $this->orders->summaries($actor)->whereIn('work_orders.id', $ids);
 
         return $query->reorder()->orderBy('work_orders.due_at')->orderBy('work_orders.number_seq')->limit(5)->get()
             ->map(fn (WorkOrder $order): array => [
@@ -108,7 +115,10 @@ final class DashboardIndicators
             ])->all();
     }
 
-    /** @param  array<string, int|string>  $counts */
+    /**
+     * @param  array<string, int|string>  $counts
+     * @param  list<string>  $statuses
+     */
     private function sum(array $counts, array $statuses): int
     {
         return array_sum(array_map(fn (string $status): int => (int) $counts[$status], $statuses));

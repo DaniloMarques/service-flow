@@ -87,8 +87,8 @@ test('BR-DASH-00 g: the answer is stored for 60 seconds and not a second more', 
     $keys = dashboardKeys();
     expect($keys)->toHaveCount(1);
     $raw = Redis::connection('cache')->keys('*dashboard*')[0];
-    fwrite(STDERR, "RAWKEY ".$raw."\n");
-    $ttl = Redis::connection('cache')->ttl($raw);
+    // `keys` answers with the prefix of the connection, which `ttl` adds again
+    $ttl = Redis::connection('cache')->ttl(Str::after($raw, 'serviceflow_test_'));
     expect($ttl)->toBeGreaterThan(55)->toBeLessThanOrEqual(60);
 });
 
@@ -259,6 +259,10 @@ test('a change in company A does not retire the answer of company B (the generat
 
 test('a change rolled back does not retire the answer: it is retired only when the transaction commits', function (): void {
     $first = panel($this->disp)->json('data');
+    // ten seconds later: a panel that is computed again has another `generated_at`, so a retired answer cannot hide
+    $later = CarbonImmutable::now()->addSeconds(10);
+    Carbon::setTestNow($later);
+    CarbonImmutable::setTestNow($later);
 
     try {
         $this->a->run(function () {
@@ -271,4 +275,9 @@ test('a change rolled back does not retire the answer: it is retired only when t
     }
 
     expect(panel($this->disp)->json('data'))->toBe($first);
+
+    // and the same change, committed, is seen at once
+    Orders::inStatus($this->a, $this->fx, 'open');
+    $after = panel($this->disp)->json('data');
+    expect($after['open']['total'])->toBe(1)->and($after['generated_at'])->not->toBe($first['generated_at']);
 });

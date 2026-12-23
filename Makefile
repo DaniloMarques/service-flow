@@ -10,7 +10,7 @@ RUN_WEB   = $(COMPOSE) run --rm -T web
 ARGS     ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs api-shell web-shell composer artisan npm install test test-api test-web lint lint-api lint-web fmt migrate seed fresh db-roles certs storage-prepare verify-storage verify-delivery check-frontend-secrets verify-auth verify-auth-browser verify-ssr-guard test-e2e e2e-fixtures e2e-cleanup test-e2e-essential check-log-redaction tokens api-types check-api-secrets check-internal-listener verify-queues queue-failed queue-retry queue-restart schedule-list heartbeat check-docs check-openapi build-web redoc-vendor ci ci-stack verify-all
+.PHONY: help up down ps logs api-shell web-shell composer artisan npm install test test-api test-web lint lint-api lint-web fmt migrate seed seed-demo seed-demo-reset fresh db-roles certs storage-prepare verify-storage verify-delivery check-frontend-secrets verify-auth verify-auth-browser verify-ssr-guard test-e2e test-e2e-dashboard e2e-fixtures e2e-cleanup test-e2e-essential check-log-redaction tokens api-types check-api-secrets check-internal-listener verify-queues queue-failed queue-retry queue-restart schedule-list heartbeat check-docs check-openapi build-web redoc-vendor ci ci-stack verify-all
 
 help: ## List the available commands
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -195,7 +195,16 @@ test-e2e: ## End to end flows in a real Chromium: login, shell, logout, expired 
 	$(MAKE) e2e-cleanup
 	$(MAKE) e2e-fixtures
 	@rc=0; $(call RUN_E2E,sh -c 'apk add --no-cache chromium font-inter >/dev/null 2>&1 && mkdir -p /tmp/pw && cd /tmp/pw && npm i --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION) >/dev/null 2>&1 && cp -r /e2e /tmp/pw/e2e && node --test --test-concurrency=1 $(E2E_FILTER) e2e/browser/flows.test.mjs',) || rc=$$?; \
-	$(MAKE) e2e-cleanup; exit $$rc
+	$(MAKE) e2e-cleanup; \
+	$(if $(E2E_FILTER),,$(MAKE) test-e2e-dashboard || rc=$$?;) exit $$rc
+
+# The panel (SCR-07) over the demonstration data: seeded before, undone after, whatever the result. A second part of test-e2e, so the flows above run on an empty company as they always did.
+test-e2e-dashboard: ## End to end flows of the panel in a real Chromium over the demonstration data (runs make seed-demo before and make seed-demo-reset after)
+	@test -f $(CERT_DIR)/localhost.crt || { echo "Run 'make certs' and 'make up' first (HTTPS is part of the proof)."; exit 1; }
+	$(MAKE) seed
+	$(MAKE) seed-demo
+	@rc=0; $(call RUN_E2E,sh -c 'apk add --no-cache chromium font-inter >/dev/null 2>&1 && mkdir -p /tmp/pw && cd /tmp/pw && npm i --no-audit --no-fund playwright-core@$(PLAYWRIGHT_VERSION) >/dev/null 2>&1 && cp -r /e2e /tmp/pw/e2e && node --test --test-concurrency=1 e2e/browser/dashboard.test.mjs',) || rc=$$?; \
+	$(MAKE) seed-demo-reset; exit $$rc
 
 # The people the flows of the Technician need (a profile for technician.a and a second technician); the orders are made by the flows themselves, through the real workflow.
 # Everything it writes is marked and removed by e2e-cleanup, which `make test-e2e` runs after the flows, whatever their result.
@@ -262,6 +271,14 @@ migrate: ## Run migrations as sf_owner (credentials injected into this one run o
 
 seed: ## Create the fictitious development data (companies A and B, local only)
 	$(RUN_TOOLS) php artisan db:seed --force
+
+seed-demo: ## Create realistic demonstration data (customers, services, technicians, about 30 orders per company) in the two seeded companies; local only, idempotent, by the real actions
+	$(RUN_TOOLS) php artisan db:seed --class='Database\Seeders\DemoSeeder' --force
+
+# What the demonstration seeder made is recognised by its markers (customers with an e-mail at demo.example.test, categories with sort_order 777, technicians with a phone 551190000nnnn)
+# and removed as the container superuser with the append-only triggers off, as e2e-cleanup does: the audit events of those records are append only for every application role.
+seed-demo-reset: ## Remove only what make seed-demo created, leaving the development seed (2 companies, 8 users) and nothing else
+	$(COMPOSE) exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -q -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"' < infra/tools/seed-demo-reset.sql
 
 db-roles: ## Re-apply the PostgreSQL roles script (idempotent) on an existing volume
 	$(COMPOSE) exec -T postgres sh /docker-entrypoint-initdb.d/02-create-roles.sh

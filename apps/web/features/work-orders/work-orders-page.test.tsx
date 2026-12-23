@@ -277,6 +277,48 @@ describe("lista de ordens (SCR-08)", () => {
     });
   });
 
+  it("the list a cell of the dashboard opens: the service and the period of the completion go to the API and show as chips that can be removed", async () => {
+    nav.search = new URLSearchParams(
+      "status=completed,closed&completed_from=2026-12-01&completed_to=2026-12-18&service_id=s1",
+    );
+    const calls = mockApi({
+      [LIST]: page(ROWS),
+      [TECHNICIANS]: technicians,
+      "GET /api/v1/services": json(200, {
+        data: [{ id: "s1", name: "Limpeza de ar-condicionado" }],
+        meta: { page: 1, per_page: 100, total: 1, total_pages: 1 },
+      }),
+    });
+    const user = userEvent.setup();
+    renderSession(<WorkOrdersPage />, DISPATCHER);
+
+    expect(
+      await screen.findByText("Concluídas de 01/12/2026 a 18/12/2026"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("Serviço: Limpeza de ar-condicionado"),
+    ).toBeInTheDocument();
+    const request = new URL(
+      calls.find(
+        (call) => new URL(call.url).pathname === "/api/v1/work-orders",
+      )!.url,
+    );
+    expect(request.searchParams.get("service_id")).toBe("s1");
+    expect(request.searchParams.get("completed_from")).toBe("2026-12-01");
+    expect(request.searchParams.get("completed_to")).toBe("2026-12-18");
+    expect(request.searchParams.get("status")).toBe("completed,closed");
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /Remover filtro.*Concluídas de 01\/12\/2026/,
+      }),
+    );
+    expect(nav.replace).toHaveBeenLastCalledWith(
+      expect.not.stringContaining("completed_"),
+      { scroll: false },
+    );
+  });
+
   it("an empty tab says so in its own words", async () => {
     nav.search = new URLSearchParams("view=overdue");
     mockApi({ [LIST]: page([]), [TECHNICIANS]: technicians });

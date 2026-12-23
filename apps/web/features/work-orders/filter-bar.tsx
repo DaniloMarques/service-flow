@@ -15,6 +15,7 @@ import { Select } from "@/shared/ui/select";
 
 import {
   getCustomerName,
+  listActiveServices,
   listActiveTechnicians,
   ORDER_STATUSES,
   PRIORITIES,
@@ -22,6 +23,9 @@ import {
 import { CustomerCombobox, type ChosenCustomer } from "./customer-combobox";
 
 type List = ReturnType<typeof useListState>;
+
+/** "2026-12-01" as "01/12/2026". */
+const formatDay = (date: string): string => date.split("-").reverse().join("/");
 
 const csv = (value: string | undefined): string[] =>
   value ? value.split(",").filter(Boolean) : [];
@@ -60,6 +64,16 @@ export function FilterBar({
     enabled: Boolean(filters.customer_id),
     staleTime: 5 * 60_000,
   });
+  // The service and the period of completion come from the cells of the dashboard (SCR-07): they are chips, not controls of the bar
+  const services = useQuery({
+    queryKey: ["work-orders", "services"],
+    queryFn: listActiveServices,
+    enabled: Boolean(filters.service_id),
+    staleTime: 5 * 60_000,
+  });
+  const serviceName = services.data?.find(
+    (item) => item.id === filters.service_id,
+  )?.name;
   const [picked, setPicked] = React.useState<ChosenCustomer | null>(null);
   const customer: ChosenCustomer | null = filters.customer_id
     ? {
@@ -103,6 +117,27 @@ export function FilterBar({
           },
         ]
       : []),
+    ...(filters.service_id
+      ? [
+          {
+            key: "service_id",
+            label: m.workOrders.chipService(serviceName ?? "..."),
+          },
+        ]
+      : []),
+    ...(filters.completed_from || filters.completed_to
+      ? [
+          {
+            key: "completed",
+            label: m.workOrders.chipCompleted(
+              filters.completed_from
+                ? formatDay(filters.completed_from)
+                : "...",
+              filters.completed_to ? formatDay(filters.completed_to) : "...",
+            ),
+          },
+        ]
+      : []),
     ...(filters.customer_id
       ? [
           {
@@ -120,6 +155,8 @@ export function FilterBar({
       list.update({
         filters: { [filter]: rest.length ? rest.join(",") : null },
       });
+    } else if (filter === "completed") {
+      list.update({ filters: { completed_from: null, completed_to: null } });
     } else {
       list.update({ filters: { [filter as string]: null } });
     }

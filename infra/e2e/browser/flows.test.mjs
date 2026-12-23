@@ -194,6 +194,8 @@ for (const [scheme, base] of schemes) {
       await signInThroughTheForm(page, base, users.ownerA);
       await page.waitForURL("**/dashboard");
 
+      // the panel asks its numbers after it hydrates: let those requests finish, or one of them is the first to meet the expired session
+      await page.waitForLoadState("networkidle");
       await expireSessionOf(context);
       await page.getByRole("link", { name: "Clientes" }).click();
 
