@@ -89,7 +89,7 @@ class DemoSeeder extends Seeder
         [0, 0, 'urgent', 9, -3.5, 'in_progress', 0],
         [1, 3, 'high', 12, -6, 'scheduled', 1, 1],
         [2, 1, 'normal', 8, -1, 'assigned', 2],
-        [3, 5, 'urgent', 5, -0.2, 'waiting', 0],
+        [3, 2, 'urgent', 5, -0.2, 'waiting', 0],
         [4, 4, 'normal', 15, -9, 'open', 0],
         [5, 6, 'high', 7, -2, 'in_progress', 1],
         [6, 2, 'low', 20, -14, 'open', 0],
@@ -120,6 +120,8 @@ class DemoSeeder extends Seeder
         // cancelled
         [6, 5, 'low', 10, 3, 'cancelled', 0],
         [9, 6, 'normal', 13, 8, 'cancelled', 0],
+        // finished a few minutes ago: "completed in the month" has a number on the first days of a month too
+        [1, 0, 'normal', 1.1, 5, 'completed', 2],
     ];
 
     public function run(TenantContext $tenant): void
@@ -247,7 +249,7 @@ class DemoSeeder extends Seeder
                 $this->at($created);
                 $id = (string) app(CreateWorkOrder::class)->handle($owner, array_filter([
                     'customer_id' => $customer['customer'], 'address_id' => $customer['address'], 'contact_id' => $customer['contact'], 'asset_id' => $customer['asset'],
-                    'service_id' => $service, 'priority' => $priority, 'description' => self::DESCRIPTIONS[$n % count(self::DESCRIPTIONS)],
+                    'service_id' => $service, 'priority' => $priority, 'description' => self::DESCRIPTIONS[$serviceIndex % count(self::DESCRIPTIONS)],
                     'due_at' => $dueInDays === null ? null : $now->addSeconds((int) ($dueInDays * 86400))->format('Y-m-d\TH:i:s\Z'),
                 ], fn (mixed $value): bool => $value !== null), (string) Str::uuid())->body['data']['id'];
 
@@ -259,17 +261,15 @@ class DemoSeeder extends Seeder
         }
     }
 
+    /** One problem per service, in the order of `CATEGORIES`, so what was reported matches what was asked for. */
     private const DESCRIPTIONS = [
-        'O equipamento não gela e faz um ruído forte ao ligar.',
-        'Vazamento de água na unidade interna, pingando no balcão.',
-        'Pedido de orçamento e visita técnica para a troca da fiação.',
-        'Disjuntor desarma sempre que o compressor parte.',
-        'Manutenção preventiva do semestre combinada com o cliente.',
-        'Cheiro de mofo ao ligar o ar-condicionado.',
+        'O equipamento não gela direito e solta cheiro de mofo ao ligar.',
+        'Instalar um split novo na sala de atendimento, com ponto de dreno.',
+        'A câmara fria não mantém a temperatura e o compressor desarma.',
+        'Disjuntor desarma com frequência e há cheiro de queimado no quadro.',
+        'Trocar as lâmpadas fluorescentes do salão por modelos de LED.',
         'Ralo da cozinha entupido, com retorno de esgoto.',
-        'Troca das lâmpadas fluorescentes por LED no salão.',
-        'Barulho no quadro de energia e cheiro de queimado.',
-        'Equipamento desliga sozinho depois de alguns minutos.',
+        'Vazamento aparente sob a pia, com infiltração na parede.',
     ];
 
     /** Takes the order from `open` to the status it ends in, one real transition after the other, each at a moment of its own in the past. */

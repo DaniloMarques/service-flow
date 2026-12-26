@@ -95,7 +95,9 @@ test('BR-WO-16: both companies get orders in every status, with deadlines that p
         $owner->unprepared("select set_config('app.company_id', '$companyId', false)");
         expect($owner->table('work_orders')->distinct()->pluck('status')->sort()->values()->all())->toBe(['assigned', 'cancelled', 'closed', 'completed', 'in_progress', 'open', 'scheduled', 'waiting'])
             ->and($owner->table('work_orders')->whereColumn('due_at', '<', 'created_at')->count())->toBe(0)
-            ->and($owner->table('work_orders')->where('status', 'closed')->whereNull('completed_at')->count())->toBe(0);
+            ->and($owner->table('work_orders')->where('status', 'closed')->whereNull('completed_at')->count())->toBe(0)
+            // one order finished in the last day, so "completed in the month" has a number on the first days of a month too
+            ->and($owner->table('work_orders')->where('completed_at', '>', now()->subDay())->count())->toBeGreaterThanOrEqual(1);
     }
     $owner->unprepared('reset app.company_id');
     expect(demoPanel($this, 'dispatcher.a@example.test', $password)['open']['total'])->not->toBe(demoPanel($this, 'dispatcher.b@example.test', $password)['open']['total']);
