@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # API image (php-fpm, queue worker and scheduler share it). Development target.
-FROM php:8.5-fpm-alpine
+FROM php:8.6-fpm-alpine
 
 ARG PHPREDIS_VERSION=6.3.0
 
