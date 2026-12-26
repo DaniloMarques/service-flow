@@ -129,11 +129,11 @@ A aplicação grava o tenant na sessão do banco com `set_config('app.company_id
 |---|---|---|---|
 | `sf_owner` | Somente migrations (CI e deploy), seed e preparação dos testes (serviço `api-tools`, conexão `pgsql_owner`) | Dono dos objetos, DDL. Pode assumir `sf_maintenance` (`GRANT sf_maintenance TO sf_owner WITH INHERIT FALSE, SET TRUE`) só para transferir a propriedade de uma função `SECURITY DEFINER` (4.4); isso não é poder novo, pois o dono já pode desligar o RLS das próprias tabelas | Dono; `FORCE` nas tabelas de tenant. **Sob `FORCE` a política vale também para o dono**: sem contexto, `sf_owner` enxerga **zero linhas** de tabela de tenant (por isso os testes "como `sf_owner`" definem o contexto, ISO-23) |
 | `sf_app` | Processos web e workers (conexão `pgsql`) | `SELECT/INSERT/UPDATE/DELETE` nas tabelas de tenant, **exceto** append-only (`SELECT, INSERT`); `SELECT` em `permissions`; sem DDL; sem `BYPASSRLS`; não é dono | Aplicado |
-| `sf_maintenance` | Jobs de manutenção entre empresas (conexão `maintenance`), usada **só** por classes do namespace de manutenção | `DELETE` em tabelas de retenção (`audit_logs`, `audit_log_client_data`, `notifications`, convites e chaves vencidos, anexos órfãos), `UPDATE` de anonimização; `BYPASSRLS`. Os privilégios são concedidos tabela a tabela nas migrations; `UPDATE` de anonimização é evolução futura (`data-model.md` §1.8) | Ignora |
+| `sf_maintenance` | Dono das funções `SECURITY DEFINER` que precisam ver todas as empresas (4.4 e 5.3). A conexão `maintenance` do Laravel existe, mas os processos em execução não a usam: hoje só os testes a usam | `BYPASSRLS`; privilégios concedidos tabela a tabela nas migrations; retenção e anonimização por este papel são evolução futura (`data-model.md` §1.8) | Ignora |
 
 **Credenciais em execução:** `api`, `queue` e `scheduler` recebem só a credencial do `sf_app` (lista explícita `x-api-env` no Compose, sem `env_file`); as de `sf_owner`, `sf_maintenance` e do superusuário existem só no serviço `api-tools` (perfil `tools`, nunca sobe com `make up`) e `make check-api-secrets` reprova se uma delas aparecer no ambiente de um contêiner em execução. O processo web nunca precisa de credencial `BYPASSRLS`.
 
-O papel de manutenção tem credencial própria e é o **único** modo "sem tenant" do banco. O uso é restrito por teste de arquitetura (classes autorizadas) e registrado em log estruturado a cada execução (jobs, linhas afetadas). Em desenvolvimento e teste, os mesmos papéis existem (script de criação do banco no Docker Compose), para que o RLS seja exercitado desde o início.
+O papel de manutenção é o **único** modo "sem tenant" do banco. Os processos em execução não têm a credencial dele: chegam a esse modo só pelas funções `SECURITY DEFINER` de escopo fixo que o `sf_app` pode executar (`auth_find_invitation`, `prune_old_invitations`, `prune_expired_idempotency_keys` e `attachment_cleanup_companies`). O teste de arquitetura ARQ-05 lista as classes que podem chamá-las. Em desenvolvimento e teste, os mesmos papéis existem (script de criação do banco no Docker Compose), para que o RLS seja exercitado desde o início.
 
 ### 4.4 Fluxos sem tenant (pré-tenant) e como convivem com o RLS
 
@@ -147,7 +147,7 @@ O papel de manutenção tem credencial própria e é o **único** modo "sem tena
 | **Reingresso por "lembrar-me"** | Lê `user_remember_tokens` e `users` antes de haver tenant | Tabela global sem RLS, acessada só por `RememberTokens`, pela PK mais comparação em tempo constante (4.2 de `data-model.md`); depois o vínculo ativo é lido pela ramificação "própria conta" da política de `company_user` e o contexto passa a ser o tenant |
 | **Guarda SSR do Next.js** | O servidor do Next chama `GET /api/v1/auth/me` com o cookie da requisição, sem tenant próprio | Pelo **listener interno 8081** do Nginx, nunca publicado: serve **só** `GET /api/v1/auth/me` (outro caminho é 404, outro método 403), só à sub-rede fixa do Compose `172.30.123.0/24` e **nunca ao gateway** (`172.30.123.1`, o lado do host da ponte); não confia em `X-Forwarded-For` de quem chama (o `/auth/me` é limitado por usuário, nunca por IP); `X-Forwarded-Proto` e `X-Forwarded-Host` são obrigatórios (400 sem eles). O tenant continua vindo da sessão (`active_company_id`) e do vínculo relido, nunca do chamador |
 | **Webhook do provedor de pagamento** (evolução futura) | Chega sem tenant | Verifica assinatura e grava `subscription_events` por chave externa; resolve a empresa e só então define o contexto |
-| **Jobs de manutenção** | Varrem todas as empresas | Conexão `maintenance`, ou despacho de um job por empresa com contexto (seção 5.3) |
+| **Jobs de manutenção** | Varrem todas as empresas | Função `SECURITY DEFINER` de escopo fixo, ou despacho de um job por empresa com contexto (seção 5.3) |
 
 **Ciclo do contexto no banco**: (1) no **início** de toda requisição, job e comando, `RESET` do contexto (falha fechado); (2) ao criar o `TenantContext`, `set_config('app.company_id', ...)` e `set_config('app.user_id', ...)` com `is_local = false`; (3) no **fim** (middleware terminável, `finally` do job), `RESET`. Como cada requisição PHP-FPM abre sua conexão, e o worker é processo longo, os passos (1) e (3) são o que impede herança de tenant (seção 12, ISO-43).
 
@@ -159,20 +159,20 @@ Regras gerais de job (company_id obrigatório, contexto restaurado e limpo, ids 
 
 ### 5.1 Jobs
 
-- Classe base `TenantAwareJob` (módulo Tenancy): o construtor exige `company_id` (UUID válido; despachar sem ele lança exceção **no despacho**) e um *job middleware* `RestoreTenantContext`: (1) valida que a empresa existe e não está encerrada; (2) cria o `TenantContext` (e o contexto do banco, 4.4); (3) executa; (4) limpa o contexto em `finally`.
+- Classe base `TenantAwareJob` (módulo Tenancy): o construtor exige `company_id` (UUID válido; despachar sem ele lança exceção **no despacho**) e um *job middleware* `RestoreTenantContext`: (1) cria o `TenantContext` (e o contexto do banco, 4.4); (2) valida que a empresa existe; (3) executa; (4) limpa o contexto em `finally`.
 - **Não usar `SerializesModels` em jobs de tenant:** a base usa o trait `Illuminate\Bus\Queueable`, **não** o `Illuminate\Foundation\Queue\Queueable`, porque no Laravel 13 o trait da Foundation **inclui** `SerializesModels` (o ISO-49 cobre). O Laravel reidrata os modelos ao desserializar, **antes** dos middlewares do job, quando o contexto ainda não existe (o escopo falharia fechado ou, pior, haveria exceção confusa). O job leva **ids** e relê os registros dentro do contexto. Isso também implementa "payload mínimo".
 - O job relê a entidade pelo escopo do tenant: id que não pertence ao tenant resulta em registro não encontrado, tratado como **erro permanente** (marca estado final, sem retentativa, sem processar).
 - Fila única por tipo (`notifications`, `files`, `default`, `maintenance`; um worker as consome nessa ordem), **não** por tenant. Perfis de tentativas, *timeout* e *backoff*: `async-cache-files.md` §1.1. Suficiente para o MVP; se uma empresa gerar carga que atrapalhe as demais (por exemplo com exportações e lembretes, evolução futura), a saída é um limite por tenant no job (`RateLimited` com chave `t:{company_id}:...` ou `WithoutOverlapping` por tenant).
 
-### 5.2 Eventos de domínio, listeners e notificações
+### 5.2 Notificações e chamadas entre módulos
 
-- Eventos de domínio carregam `company_id` no construtor (`DomainEvent` abstrato). Listener síncrono herda o contexto; listener em fila usa a mesma base de job. Um listener compara `$event->companyId` com `TenantContext::id()` e lança exceção se divergirem (BR-TEN-07).
+- Não há eventos de domínio no MVP: os módulos se chamam por Actions e contratos (`system-design.md` §3.1). A Action que origina o fato grava a auditoria (`RecordAuditEvent`) e o outbox (`QueueInvitationEmail`) na mesma transação.
 - Notificação (outbox, `data-model.md` §7.24): a linha `queued` nasce na transação do fato e o despacho só ocorre após o `commit` (BR-NOT-04). O destinatário é **sempre** resolvido dentro do tenant; destinatário de outro tenant falha (BR-NOT-12). `dedup_key` inclui `company_id`, e a unicidade é `(company_id, dedup_key)`.
 - **Exceção explícita à regra de `company_id` obrigatório:** o e-mail de redefinição de senha **não** tem tenant (conta global, BR-USR-08). O job `SendPasswordResetMail` (e a limpeza de tokens de redefinição) é a **única** exceção de domínio, declarada numa lista fechada de classes "sem tenant" verificada pelo teste ARQ-07 e registrada na regra 1 de `async-cache-files.md` §1.2. A lista é um array no próprio `Arch/CodeTest` (não existe uma interface `NoTenantJob`) e tem duas classes: `SendPasswordResetMail` e `HeartbeatJob` (a marca de vida do worker, que não toca tabela alguma). Toda outra classe `ShouldQueue` precisa estender `TenantAwareJob`. Essas classes: (a) levam só `user_id` e `request_id` no payload; (b) rodam com o contexto do banco **vazio** (o RLS não devolve linha de tenant, falha fechado) e leem apenas tabelas globais (`users`, `password_reset_tokens`); (c) nunca tocam tabela de tenant nem `notifications` (que tem `company_id` e `dedup_key` de tenant); (d) têm idempotência própria por estado do token. Nenhuma outra classe pode ser "sem tenant".
 
 ### 5.3 Tarefas agendadas
 
-Duas categorias: (a) **por tenant** (lembretes, vencimento de orçamentos): o agendador despacha **um job por empresa** (em lotes), cada um com contexto; falha em uma empresa não interrompe as demais; (b) **globais de limpeza** (convites e chaves vencidos, anexos órfãos, retenção): usam a conexão `maintenance`, classes do namespace de manutenção, idempotentes e com contagem registrada (`async-cache-files.md` §2).
+Duas categorias: (a) **por tenant**: o comando agendado descobre as empresas e despacha **um job por empresa**, cada um com contexto; é o caso da limpeza de anexos (`attachments:cleanup`); lembretes e vencimento de orçamentos são evolução futura; (b) **globais de limpeza** (convites e chaves de idempotência vencidos): o comando chama uma função `SECURITY DEFINER` que apaga só as linhas vencidas e devolve a contagem (`async-cache-files.md` §2).
 
 ### 5.4 Rate limit
 
@@ -345,7 +345,7 @@ Alinhados a `business-rules.md` §13.1; detalham, em casos concretos, a lista re
 | ISO-42 | Job com `company_id` A e id de entidade de B | Registro não encontrado, erro permanente, nenhum efeito | MVP |
 | ISO-43 | Mesmo processo de worker: job de A, depois job de B, depois job com exceção | Contexto correto em cada um; vazio entre eles (inclusive após exceção) | MVP |
 | ISO-44 | Reprocessar o mesmo job (retentativa, reentrega, `queue:retry`) | Mesmo estado final, 1 e-mail, 1 linha `sent` | MVP |
-| ISO-45 | Listener recebe evento com `companyId` diferente do contexto | Exceção | MVP |
+| ISO-45 | Listener recebe evento com `companyId` diferente do contexto (quando houver eventos de domínio) | Exceção | futuro |
 | ISO-46 | Notificação com destinatário de outro tenant (BR-NOT-12) | Falha, sem envio | MVP |
 | ISO-47 | `dedup_key` igual em A e B | Ambos registrados (unicidade por `(company_id, dedup_key)`) | MVP |
 | ISO-48 | Tarefa agendada por tenant: falha na empresa A | B processada normalmente; falha registrada com `company_id` | futuro |
@@ -419,10 +419,11 @@ Alinhados a `business-rules.md` §13.1; detalham, em casos concretos, a lista re
 | ARQ-05 | `withoutTenant`, `withoutGlobalScopes`, `DB::table`/SQL cru em tabela de tenant e `User::query()` só em classes da lista | seção 3 |
 | ARQ-06 | `Cache::` e `Redis::` só pelo `TenantCache` ou classes da lista; chaves com prefixo `t:` | BR-TEN-09 |
 | ARQ-07 | Todo job de tenant estende `TenantAwareJob` e não usa `SerializesModels`; os jobs "sem tenant" (redefinição de senha) estão numa lista fechada (5.2) | BR-TEN-07 |
-| ARQ-08 | Toda rota `/api/v1` tem autenticação e autorização (exceto públicas); lista de rotas × testes de isolamento: rota de tenant sem teste ISO falha o CI | BR-PER-01, BR-TEN-16 |
+| ARQ-08 | Toda rota tem autenticação, tenant e permissão no middleware (exceto as públicas do contrato); rota sem classificação (pública, autenticada ou permissão) falha o CI, e a classificação é provada por HTTP (401, 403, 404) em `RouteAuthorizationMatrixTest` | BR-PER-01, BR-TEN-16 |
 | ARQ-09 | Não existe rota nem permissão "super" ou transversal a tenants | BR-TEN-14, US-SEC-13 |
 | ARQ-10 | Chaves de storage geradas só por `StorageKey` e sempre com o prefixo do tenant | BR-TEN-08 |
-| ARQ-11 | Migrations de dados percorrem todas as empresas (teste com 2 tenants) | BR-TEN-15 |
+| ARQ-11 | Os módulos dependem uns dos outros só pelo grafo de `system-design.md` §3.1 | ADR-0014 |
+| ARQ-12 | Controllers não usam Eloquent nem o banco: chamam uma Action ou um *query object* | ADR-0014 |
 
 O ARQ-05 procura `withoutGlobalScope(s)`, `DB::table`, `DB::select`, `DB::insert`, `DB::update`, `DB::delete`, `DB::statement`, `DB::unprepared`, `DB::connection(` e `User::query()` e só deixa passar as classes listadas, cada uma com a razão. Outras regras de arquitetura verificadas (ADR-0014): `Tenancy` não depende de `Identity` nem de `Audit`; `Audit` não depende de `Identity`; o módulo `Files` depende só de `Tenancy`; nenhuma rota serve o disco local; o Pest roda em ordem aleatória e o Eloquent lança erro em carregamento preguiçoso fora de produção.
 
@@ -438,7 +439,7 @@ O ARQ-05 procura `withoutGlobalScope(s)`, `DB::table`, `DB::select`, `DB::insert
 | R-06 | Chave de storage montada com dado do cliente | Acesso a arquivo alheio | Chave só no servidor, asserção de prefixo, ISO-57/58 | Baixo |
 | R-07 | `users` global lido sem junção | Enumeração e vazamento de nome ou e-mail | Seção 3.4, ARQ-05, ISO-66 | Médio (RLS não cobre) |
 | R-08 | Aplicação conectada com papel privilegiado (dono, superusuário, `BYPASSRLS`) | Anula o RLS | ISO-39, script de criação de papéis | Baixo |
-| R-09 | Papel de manutenção usado fora do escopo | Acesso transversal | Credencial separada, namespace restrito, log por execução | Médio (é acesso transversal por natureza) |
+| R-09 | Papel de manutenção usado fora do escopo | Acesso transversal | Credencial fora dos processos em execução; funções `SECURITY DEFINER` de escopo fixo, com as classes chamadoras listadas no ARQ-05 | Médio (é acesso transversal por natureza) |
 | R-10 | Migration de dados que esquece tenants antigos | Dado inconsistente | Helper de iteração, ARQ-11 | Baixo |
 | R-11 | Vizinho barulhento (um tenant satura fila ou banco) | Degradação para todos | Limites por tenant, rate limit, paginação, índices; medição numa versão futura | Médio, sem SLA (NFR §11) |
 | R-12 | Restaurar apenas uma empresa de um backup | Não suportado | Backup lógico em formato que permita restauração seletiva (`async-cache-files.md` §7); restaurar uma empresa seria um procedimento manual | Aceito para a v1 |

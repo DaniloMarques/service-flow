@@ -110,7 +110,7 @@ flowchart TB
 | Container | Responsável por | Não faz |
 |---|---|---|
 | Next.js | Interface, navegação, formulários, estado de interface, consumo da API, controle de sessão no navegador (a sessão em si vive no backend). **SSR híbrido (ADR-0013):** o servidor do Next só resolve guarda de acesso e bootstrap da sessão (`GET /auth/me` com o cookie repassado, sem devolver `Set-Cookie`); dados de negócio vêm de componentes de cliente | Regra crítica de negócio, cálculo de totais, decisão de autorização (só oculta o que a API já nega) |
-| Laravel API | Regras de negócio, autenticação, autorização, multi-tenancy, persistência, validação, workflow, jobs e eventos, notificações, integrações | Renderizar telas |
+| Laravel API | Regras de negócio, autenticação, autorização, multi-tenancy, persistência, validação, workflow, jobs, notificações, integrações | Renderizar telas |
 | Worker | Executar jobs (envio de e-mail, verificação de anexo, limpezas). Mesmo código e imagem da API, comando diferente (`queue:work redis --queue=notifications,files,default,maintenance`). No Compose o serviço se chama `queue` | Aceitar requisições HTTP |
 | Scheduler | Disparar tarefas periódicas (ver `async-cache-files.md` §2) com `schedule:work`, que avalia o agendamento a cada minuto. Uma única instância | Processar jobs |
 | PostgreSQL | Fonte da verdade; contadores de numeração, idempotência, `failed_jobs` | Cache nem fila (Redis) |
@@ -150,7 +150,7 @@ Organização por domínio/módulo, sem abstrações desnecessárias. Os módulo
 
 ### 3.1 Módulos e dependências
 
-Seta cheia = "chama diretamente a API pública (Action/consulta) do módulo". Seta tracejada = evento de domínio (quem publica → quem escuta). A regra de dependência é verificada por teste de arquitetura (NFR-MNT-10, ADR-0014: um módulo só usa Actions, DTOs e eventos públicos de outro, não os Models dele para escrita).
+Seta cheia = "chama diretamente a API pública (Action/consulta) do módulo". Não há eventos de domínio no MVP. A regra de dependência é verificada por teste de arquitetura (ARQ-11, NFR-MNT-10, ADR-0014: um módulo não escreve nos Models de outro; usa as Actions e os contratos dele).
 
 ```mermaid
 flowchart TB
@@ -197,10 +197,10 @@ flowchart TB
     quotes --> workorders
     quotes --> audit
     billing --> tenancy
-
-    workorders -.->|"eventos de domínio"| notifications
-    identity -.->|"convite criado, senha a redefinir"| notifications
-    quotes -.->|"decisão registrada"| notifications
+    identity --> notifications
+    identity --> files
+    catalog --> audit
+    workforce --> audit
 ```
 
 | Módulo | Entidades principais (modelo completo no ERD) | Regras-chave | Escopo |
@@ -231,8 +231,7 @@ flowchart LR
     pol --> fr["Form Request<br/>campos permitidos e formato<br/>422 de formato"]
     fr --> act["Action<br/>transação, estado, 409,<br/>validação de domínio, 422"]
     act --> model["Models Eloquent<br/>PostgreSQL"]
-    act --> ev["Events<br/>afterCommit"]
-    ev --> job["Jobs na fila<br/>Redis"]
+    act --> job["Jobs na fila<br/>Redis, após o commit"]
     act --> res["Resource<br/>omite campos sem permissão"]
     res --> resp["Resposta JSON"]
 ```
@@ -242,9 +241,9 @@ flowchart LR
 | Controller | Fino: recebe, chama uma Action, devolve Resource | Sem regra de negócio |
 | Form Request | `authorize()` delega à Policy; `rules()` só com campos permitidos (BR-SEC-01) | Nunca aceita `company_id`, `status`, `number`, totais, `*_at` (NFR-SEC-04). Nas transições, a validação dos campos específicos da ação acontece na Action **depois** da checagem de estado, para que 409 preceda 422 |
 | Policy | Autorização por permissão + propriedade (próprias do Technician); sempre confere `company_id` do recurso (BR-TEN-03) | Negar por padrão (BR-PER-01) |
-| Action | Um caso de uso por classe (`CreateWorkOrder`, `TransitionWorkOrder`, `AssignTechnician`...). Dona da transação, do `SELECT ... FOR UPDATE`, do evento de histórico e do outbox (BR-AUD-01, BR-NOT-04) | Falha em qualquer passo desfaz tudo (NFR-REL-03) |
+| Action | Um caso de uso por classe (`CreateWorkOrder`, `TransitionWorkOrder`, `ReassignWorkOrder`...). Dona da transação, do `SELECT ... FOR UPDATE`, da linha de histórico e do outbox (BR-AUD-01, BR-NOT-04) | Falha em qualquer passo desfaz tudo (NFR-REL-03) |
 | Resource | Serialização por papel: omite `unit_cost`, `reference_price`, totais, CPF/CNPJ em claro quando não permitidos (BR-PER-06/07, BR-CUS-09) | Omitir o campo, não só escondê-lo na UI |
-| Events/Listeners | Domínio publica fato; Audit grava de forma **síncrona na mesma transação**; Notifications só registra no outbox (também na transação) e despacha o job após o commit | Listener de fila nunca decide regra |
+| Auditoria e outbox | A Action grava a auditoria e a linha de notificação na mesma transação e despacha o job após o commit | Job de fila nunca decide regra |
 | Jobs | Trabalho assíncrono idempotente, com `company_id` no payload (BR-TEN-07, BR-SEC-08) | Ver `async-cache-files.md` §1 |
 | Enums/Value Objects | Status da ordem e matriz de transições em um único lugar; dinheiro em decimal exato | Matriz testada por parametrização dos 64 pares (BR-WO-T00) |
 
@@ -296,7 +295,7 @@ flowchart TB
 | Tema | Decisão de projeto |
 |---|---|
 | **Módulos** | Uma pasta por funcionalidade: `auth`, `account`, `shell`, `onboarding`, `dashboard`, `customers`, `work-orders`, `workforce`, `catalog`, `company`, `users`, `invite`, `system-status`. Cada módulo expõe só um `index` público; um módulo só importa de outro pelo `index` (por exemplo, `customers` e `workforce` usam componentes de `work-orders`). Regra verificada por lint de fronteira (ESLint com `no-restricted-imports`; `shared` não importa `features`, e uma feature só é importada pelo `index`). Agenda, relatórios, portal do cliente e cobrança são evolução futura. |
-| **UI genérica × domínio** | `shared/ui` e `shared/patterns` não importam nada de `features/`. Componentes de domínio (`WorkOrderStatusBadge`, `TransitionDialog`, `CustomerPicker`) vivem na feature e compõem `shared`. Primitives de Radix/shadcn ficam no repositório; tokens do design system são a fonte única das variáveis CSS. |
+| **UI genérica × domínio** | `shared/ui` e `shared/patterns` não importam nada de `features/`. Componentes de domínio (`CustomerCombobox`, `AssignDialog`, `ScheduleDialog`) vivem na feature e compõem `shared`. Primitives de Radix/shadcn ficam no repositório; tokens do design system são a fonte única das variáveis CSS. |
 | **Cliente de API** | Um único cliente em `shared/api-client` (mais `server.ts`, só para a guarda e o bootstrap no servidor): `credentials: same-origin`, busca o cookie CSRF antes da primeira mutação e reenvia `X-XSRF-TOKEN`; trata 419 (renova CSRF e repete uma vez), 401 (vai ao login com retorno à página), 429 (aviso com `Retry-After` sem perder o formulário), 409 (aviso "Recarregar"), 422 (erros por campo), 404/403 (páginas SCR-23/SCR-24). Envia `Idempotency-Key` na criação de ordem e a **reutiliza** em reenvio. Tipos gerados do OpenAPI com `openapi-typescript` 7.13.0 (`schema.d.ts` versionado; a CI falha se o contrato mudou sem regerar), sem `openapi-fetch`. |
 | **Estado** | Estado de servidor em uma biblioteca de cache de consultas (TanStack Query 5.108.9, ADR-0013, usado de forma enxuta: o `me` da sessão e o estado de envio dos formulários), chaves incluindo a empresa ativa para não misturar dados ao trocar de empresa. Filtros e paginação das listas na URL. Estado de interface local ao componente. Sem store global de domínio. |
 | **Formulários** | React Hook Form 7.94.0 com Zod 4.6.7; a validação do cliente é conveniência e espelha a do servidor, que prevalece. Mensagens vêm do catálogo i18n (NFR-USA-02/04). Perda de rede preserva o texto digitado. |

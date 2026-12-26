@@ -30,7 +30,7 @@ Uma política por tabela (`company_id = app.company_id`, `USING` e `WITH CHECK`)
 
 - Prós: o banco recusa o que a aplicação esquecer de filtrar, inclusive SQL cru e relatórios; falha fechado (sem contexto, zero linhas); evidência forte de isolamento; o custo cresce com o número de tabelas, então instalar cedo é barato e instalar depois é caro.
 - Contras (reais):
-  - **Papéis de banco:** `sf_owner` (migrations), `sf_app` (aplicação) e `sf_maintenance` (jobs entre empresas, com `BYPASSRLS`). Exige que o PostgreSQL de produção permita criar papéis e atribuir privilégios (a conferir no provedor escolhido, ADR-0008).
+  - **Papéis de banco:** `sf_owner` (migrations), `sf_app` (aplicação) e `sf_maintenance` (dono das funções de limpeza entre empresas, com `BYPASSRLS`). Exige que o PostgreSQL de produção permita criar papéis e atribuir privilégios (a conferir no provedor escolhido, ADR-0008).
   - **Ciclo do contexto:** `RESET` no início e no fim de cada requisição e job; worker é processo longo, então um erro aqui vaza tenant entre jobs (mitigado por teste ISO-43).
   - **Incompatível com pooler em modo transação** (por exemplo PgBouncer ou um pooler obrigatório de provedor gerenciado) enquanto o contexto usar `set_config(..., false)`; exigiria `SET LOCAL` dentro de transação em toda operação (risco R-16).
   - **Testes** precisam rodar como `sf_app`, não como superusuário, senão o RLS não é exercitado.
@@ -76,7 +76,7 @@ Uma política por tabela (`company_id = app.company_id`, `USING` e `WITH CHECK`)
 
 - Vazamento de contexto em conexão reaproveitada (R-02). Mitigação: `RESET` em início e fim, teste ISO-43.
 - Aplicação conectada com papel privilegiado anula o RLS (R-08). Mitigação: ISO-39 e script de papéis.
-- Papel de manutenção é acesso transversal por natureza (R-09). Mitigação: credencial própria, namespace restrito, log por execução.
+- Papel de manutenção é acesso transversal por natureza (R-09). Mitigação: a credencial não existe nos processos em execução, e o acesso passa só por funções `SECURITY DEFINER` de escopo fixo.
 - Introdução tardia de pooler quebra o contexto (R-16). Mitigação: documentar em ADR-0008 e migrar para `SET LOCAL` antes de adotar pooler.
 
 ## Notas de implementação

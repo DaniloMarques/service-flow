@@ -71,7 +71,7 @@ flowchart LR
 
 ## 2. Agendador (cron) e jobs de manutenção
 
-Um processo `scheduler` (uma só instância), executado como `php artisan schedule:work` no container `scheduler`, que avalia o agendamento e dispara as tarefas devidas **a cada minuto** (mesmo comando no Compose local e na produção; não usar cron do host junto). Tarefas com `withoutOverlapping` e, se houver mais de uma instância, `onOneServer` (usa bloqueio no Valkey). Tarefas **entre empresas** rodam no contexto "de sistema" explícito, em classes marcadas (BR-TEN-14: sem acesso transversal por usuário; só rotinas de sistema, sob teste de arquitetura).
+Um processo `scheduler` (uma só instância), executado como `php artisan schedule:work` no container `scheduler`, que avalia o agendamento e dispara as tarefas devidas **a cada minuto** (mesmo comando no Compose local e na produção; não usar cron do host junto). Tarefas com `withoutOverlapping` e, se houver mais de uma instância, `onOneServer` (usa bloqueio no Valkey). Tarefas **entre empresas** usam funções `SECURITY DEFINER` de escopo fixo ou despacham um job por empresa (BR-TEN-14: sem acesso transversal por usuário; só rotinas de sistema, sob teste de arquitetura).
 
 | Tarefa | Frequência | Fila | O que faz | Origem |
 |---|---|---|---|---|
@@ -198,7 +198,7 @@ Os estados persistidos são `pending`, `available`, `rejected` (BR-WO-42). "Em v
 
 | Aspecto | Desenho | Fonte |
 |---|---|---|
-| Canais | **E-mail** apenas, atrás de uma interface (`NotificationChannel`/driver de e-mail). Sem push, SMS nem sino na v1 (sino oculto) | BR-NOT-11 |
+| Canais | **E-mail** apenas, pelo mailer do Laravel, com o driver definido por configuração. Sem push, SMS nem sino na v1 (sino oculto) | BR-NOT-11 |
 | Drivers | Mailpit (SMTP) local; provedor transacional gratuito numa versão futura; driver `log`/mock **identificado** quando não há credenciais (aviso na interface de administração e cabeçalho do e-mail), nunca simulado como real | BR-NOT-11 |
 | MVP | Convite de usuário e redefinição de senha. Mudança de status e demais eventos são evolução futura | BR-NOT-01 |
 | Outbox | Linha em `notifications` (`queued`) na mesma transação do fato; job despachado após o commit | BR-NOT-04 |

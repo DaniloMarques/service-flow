@@ -29,7 +29,7 @@ Detalhes em [`../auth-authz.md`](../auth-authz.md) e [`../sequences.md`](../sequ
 
 ### Origem e domínio
 
-**A1. Origem única via proxy (adotada).** `https://app.exemplo.com/` vai para o Next.js; `/api` e `/sanctum` vão para o Laravel, roteados por caminho no proxy de borda. Local: `http://localhost:8080` pelo Compose. Prós: sem CORS; cookie sem `Domain` (host-only) e prefixo `__Host-` possível; mesmo desenho em local e produção; elimina o ponto não confirmado "localhost com portas diferentes". Contras: o proxy precisa rotear por caminho (exige Nginx ou equivalente com essa capacidade no deploy); URLs de API relativas; o fallback `rewrites` do Next tem comportamento de cookies não documentado.
+**A1. Origem única via proxy (adotada).** `https://app.exemplo.com/` vai para o Next.js; `/api` e `/sanctum` vão para o Laravel, roteados por caminho no proxy de borda. Local: `http://localhost:8088` pelo Compose. Prós: sem CORS; cookie sem `Domain` (host-only) e prefixo `__Host-` possível; mesmo desenho em local e produção; elimina o ponto não confirmado "localhost com portas diferentes". Contras: o proxy precisa rotear por caminho (exige Nginx ou equivalente com essa capacidade no deploy); URLs de API relativas; o fallback `rewrites` do Next tem comportamento de cookies não documentado.
 
 **A2. Subdomínios (`app.` e `api.`).** Prós: deploys independentes. Contras: CORS com credenciais, cookie com `Domain=.exemplo.com` mais amplo, requisições cross-origin (same-site) que exigem leitura manual do cookie `XSRF-TOKEN`; exige domínio próprio (custo); provedores gratuitos com subdomínios do próprio provedor podem não formar um domínio registrável comum.
 
@@ -43,7 +43,7 @@ Detalhes em [`../auth-authz.md`](../auth-authz.md) e [`../sequences.md`](../sequ
 
 ### "Lembrar-me" e limite absoluto
 
-**R1 (adotada).** "Lembrar-me" substitui o limite absoluto de 12 h por até 30 dias: a sessão criada com "lembrar-me" tem limite absoluto de 30 dias, restabelecida pelo cookie *recaller* sem pedir a senha. **R2 (rejeitada).** Manter 12 h também com "lembrar-me" tornaria a opção inócua. **R3 (complemento).** Reautenticação recente para ações sensíveis (trocar senha, alterar papéis, convidar) com "lembrar-me" ativo, evolução futura.
+**R1 (adotada).** "Lembrar-me" substitui o limite absoluto de 12 h por até 30 dias: a sessão criada com "lembrar-me" tem limite absoluto de 30 dias, restabelecida por um cookie de aparelho sem pedir a senha. **R2 (rejeitada).** Manter 12 h também com "lembrar-me" tornaria a opção inócua. **R3 (complemento).** Reautenticação recente para ações sensíveis (trocar senha, alterar papéis, convidar) com "lembrar-me" ativo, evolução futura.
 
 ## Decisão
 
@@ -51,12 +51,12 @@ Consolida `auth-authz.md` §6 e `system-design.md` §2.2:
 
 1. **Mecanismo:** Sanctum SPA com cookie de sessão e CSRF (A). Nenhum token emitido na v1. Guard `web`, login por rota própria `POST /api/v1/auth/login`, regeneração do ID da sessão ao autenticar.
 2. **Origem:** única via proxy de borda (A1) em local, staging e produção. Roteamento por caminho no proxy (Nginx ou equivalente), não por `rewrites` do Next. Subdomínios (A2) ficam como alternativa se o provedor do ADR-0008 não permitir roteamento por caminho.
-3. **Sessão em Redis** (S1), banco lógico próprio, `noeviction` (ADR-0004). Payload: `user_id`, `active_company_id`, `auth_started_at`, `remember`. Vínculo `company_user` revalidado por chave primária a cada requisição (a desativação vale na próxima chamada, sem varrer sessões, BR-USR-06).
+3. **Sessão em Redis** (S1), banco lógico próprio, `noeviction` (ADR-0004). A sessão guarda o usuário autenticado, `active_company_id`, `auth_started_at`, `absolute_expires_at`, `remember`, `remember_token_id` e `password_fingerprint`. Vínculo `company_user` revalidado por chave primária a cada requisição (a desativação vale na próxima chamada, sem varrer sessões, BR-USR-06).
 4. **Expiração:** inatividade de 2 h (TTL renovado a cada requisição autenticada); limite absoluto de 12 h verificado por middleware sobre `auth_started_at`; aviso de 2 minutos no cliente com temporizador local, **sem polling** (consultar a API renovaria a inatividade); `POST /auth/session/keep-alive` renova só a inatividade.
 5. **"Lembrar-me":** opção **R1**: com "lembrar-me" a sessão pode ser restabelecida sem senha por até 30 dias (limite absoluto de 30 dias); o limite de 12 h vale só para sessões sem "lembrar-me". A inatividade de 2 h segue valendo para a sessão no servidor. O token de "lembrar-me" é revogado no logout e na troca de senha.
 6. **Cookies:** `HttpOnly`, `Secure` (exceto HTTP local), `SameSite=Lax`; prefixo `__Host-` no cookie de sessão em origem única. Cookie `XSRF-TOKEN` legível pelo JavaScript; mutação sem token dá 419; o cliente renova o cookie e repete uma vez.
 7. **Credencial inválida:** `422 invalid_credentials` (e não 401), para não colidir com a interpretação de "sessão expirada" da interface. Mesma resposta e tempo comparável para e-mail inexistente, senha errada e sem vínculo ativo.
-8. **Troca de senha** encerra as demais sessões pelo mecanismo de sessão autenticada pelo hash da senha do framework.
+8. **Troca de senha** encerra as demais sessões: cada sessão guarda uma impressão da senha (HMAC do hash atual), conferida a cada requisição.
 9. **Verificação de ponta a ponta:** login, `GET /sanctum/csrf-cookie` atrás do proxy, `X-XSRF-TOKEN`, 419 e 401, "lembrar-me" de 30 dias, `__Host-` e a chamada autenticada pelo servidor do Next (ADR-0013) precisam ser verificados contra a stack do Compose (`make verify-auth`, `make test-e2e`).
 10. 2FA fica fora da v1 (BR-SEC-11); a verificação de e-mail no cadastro é evolução futura.
 

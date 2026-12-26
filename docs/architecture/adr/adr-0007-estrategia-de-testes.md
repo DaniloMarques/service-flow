@@ -43,7 +43,7 @@
 
 1. **Pirâmide** (`async-cache-files.md` §8.1): muitos testes unitários e de arquitetura; a maior parte dos testes como feature e API contra **PostgreSQL real**; poucos E2E; testes de componente e formulário no front.
 2. **Backend:** Pest 5 com PostgreSQL 18 real. Testes executam como `sf_app`. Ordem aleatória. Grupo próprio `concurrency` com truncamento por teste, sem transação revertida.
-3. **Testes de isolamento multi-tenant** ISO-01 a ISO-81 e testes de arquitetura ARQ-01 a ARQ-11 (`multi-tenancy.md` §12) **bloqueiam o merge**. Rota nova de tenant sem teste ISO falha o CI (ARQ-08). Um teste desliga o escopo global e confirma que a Policy ainda nega (BR-TEN-03).
+3. **Testes de isolamento multi-tenant** ISO-01 a ISO-81 e testes de arquitetura ARQ-01 a ARQ-12 (`multi-tenancy.md` §12) **bloqueiam o merge**. Rota nova de tenant sem teste ISO falha o CI (ARQ-08). Um teste desliga o escopo global e confirma que a Policy ainda nega (BR-TEN-03).
 4. **Testes de arquitetura:** rotas com autenticação e autorização, `company_id` em toda tabela de tenant, FK composta, `Cache::`/`Redis::` só por `TenantCache`, jobs com `company_id`, nenhum job altera `work_orders.status`, dependências entre módulos conforme ADR-0014, `preventLazyLoading` e contagem de queries por endpoint (NFR-PERF-05).
 5. **Workflow:** matriz das 18 transições permitidas e dos 64 pares testados por parametrização (BR-WO-T00, NFR-MNT-01), incluindo precedência 404, 403, 409, 422.
 6. **Jobs e notificações:** executar o mesmo job duas vezes e verificar o mesmo estado final e um só e-mail (BR-SEC-08); falha transitória e permanente; contexto de tenant limpo após exceção (ISO-43).

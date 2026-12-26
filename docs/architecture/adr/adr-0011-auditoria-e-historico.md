@@ -77,7 +77,7 @@ Consolida `data-model.md` §6:
 - Retenções de 5 anos, 90 dias e 180 dias **sem validação jurídica**, necessária antes de uso real.
 - Campo sensível novo auditado em claro (mitigado pela lista de negação e pelo teste).
 - Evento mal ordenado quando vários são gerados no mesmo microssegundo (mitigado pelo desempate e por IDs v7 em sequência).
-- Papel de manutenção usado para apagar registros fora da retenção (mitigado por log por execução e teste de arquitetura, R-09).
+- Papel de manutenção usado para apagar registros fora da retenção (mitigado porque os processos em execução não têm a credencial, e por teste de arquitetura, R-09).
 
 ## Referências
 

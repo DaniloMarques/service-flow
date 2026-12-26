@@ -36,14 +36,14 @@
 
    | Fila | Jobs (MVP) | Tentativas | Backoff | Timeout |
    |---|---|---|---|---|
-   | `notifications` | `SendInvitationMail`, `SendPasswordResetMail` | 5 | cerca de 1 min, 5 min, 30 min, 2 h, 6 h, com *jitter* (BR-NOT-06) | 30 s |
+   | `notifications` | `SendInvitationEmail`, `SendPasswordResetMail` | 5 | cerca de 1 min, 5 min, 30 min, 2 h, 6 h, com *jitter* (BR-NOT-06) | 30 s |
    | `files` | `VerifyAttachment` | 3 | 30 s, 2 min, 10 min (NFR-REL-01) | 60 s |
    | `default` | jobs de domínio futuros | 3 | crescente | 60 s |
    | `maintenance` | limpezas e varreduras | 3 | crescente | 300 s |
 
    O tempo de reserva (`retry_after`) deve ser maior que o maior timeout (300 s mais folga), senão o job é entregue duas vezes enquanto ainda roda.
 2. **Regras de todo job** (BR-SEC-08, BR-TEN-07): `company_id` obrigatório no despacho e no construtor; contexto de tenant restaurado e limpo em `try/finally` por *job middleware*; **sem `SerializesModels`** em jobs de tenant (ids no payload, relê dentro do contexto); despacho `afterCommit`; idempotente por **estado** (reler a linha, `UPDATE ... WHERE status IN (...)` condicional); `request_id` de origem no payload; erro permanente (endereço inválido, assinatura de arquivo inválida) não retenta; nenhum job muda `work_orders.status`.
-3. **Outbox na mesma transação** para notificações (`notifications` com `dedup_key` único por `(company_id, dedup_key)`); varredura `notifications:sweep-queued` fecha a janela entre commit e despacho. Reenvio de convite gera novo token (o token em claro não é recuperável).
+3. **Outbox na mesma transação** para notificações (`notifications` com `dedup_key` único por `(company_id, dedup_key)`); a varredura que fecharia a janela entre commit e despacho é evolução futura (`async-cache-files.md` §2). Reenvio de convite gera novo token (o token em claro não é recuperável).
 4. **Token de convite** viaja só no payload cifrado do job, nunca no log nem na linha `notifications`. O payload do job é cifrado.
 5. **Idempotência e numeração no PostgreSQL**, nunca no Redis.
 6. **Horizon: não adotar no MVP (H1).** Reavaliar numa versão futura junto de NFR-OBS-05 (métricas): se for adotado, o painel fica restrito à rede interna ou a uma permissão de operador sem exposição pública, e a memória do Redis é dimensionada para os metadados. O acompanhamento do MVP é por contagem de `failed_jobs`, tamanho das filas, `heartbeat` e logs.

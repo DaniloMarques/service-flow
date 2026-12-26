@@ -38,7 +38,7 @@ Custo aceito: índices cerca de 50% maiores que `bigint`. Para o volume de refer
 - Todo instante é `timestamptz(6)` armazenado em UTC (BR §0.1). A conexão do banco fixa `timezone = 'UTC'`; o fuso da empresa (`companies.timezone`, IANA) só afeta apresentação, agrupamento por dia (dashboard BR-DASH-00) e o ano do número da ordem (BR-WO-03).
 - Precisão 6 (microssegundos) em tabelas de evento (`occurred_at`) para ordenar eventos da mesma transação. O padrão `timestamps()` do Laravel pode usar precisão menor: por isso usa-se `timestampsTz(6)`: toda coluna de instante das migrations é `timestamptz(6)` com `useCurrent()` onde há default; as três conexões do Laravel fixam `timezone = UTC`. O Eloquent grava `Y-m-d H:i:s` e cortaria os microssegundos: `audit_logs.occurred_at` usa `$dateFormat = 'Y-m-d H:i:s.u'` no modelo `AuditLog`, porque o desempate do cursor `(occurred_at, id)` depende deles (teste `AuditLogOrderingTest`).
 - **Exceções ao UTC (valores de calendário, não instantes):** `quotes.valid_until` (`date`, comparado por data no fuso da empresa, BR-QUO-05), `customer_assets.installed_on` (`date`) e, numa versão futura, `working_hours.start_time`/`end_time` (`time`, horário local da empresa, BR-SCH-07/08).
-- Colunas padrão de tenant: `created_at N default now()`, `updated_at N default now()` (a aplicação grava; o default é rede de segurança). Tabelas append-only não têm `updated_at`.
+- Colunas padrão de tenant: `created_at N default now()`, `updated_at N default now()` (a aplicação grava; o default é rede de segurança). Tabelas append-only não têm `updated_at` (as demais exceções estão nas convenções da seção 7).
 
 ### 1.3 Dinheiro e quantidades
 
@@ -96,9 +96,9 @@ Em `audit_logs` o trigger é `BEFORE UPDATE OR DELETE` e em `audit_log_client_da
 
 ### 1.8 Contexto de execução do banco (resumo; detalhes em `multi-tenancy.md`)
 
-Três papéis de banco: `sf_owner` (dono dos objetos, só migrations), `sf_app` (aplicação web e workers: sem `BYPASSRLS`, sem `UPDATE`/`DELETE` em tabelas append-only) e `sf_maintenance` (jobs de retenção/purge, com permissões extras e auditados). Este documento assume essa separação nas colunas "Imutabilidade".
+Três papéis de banco: `sf_owner` (dono dos objetos, só migrations), `sf_app` (aplicação web e workers: sem `BYPASSRLS`, sem `UPDATE`/`DELETE` em tabelas append-only) e `sf_maintenance` (dono das funções `SECURITY DEFINER` de limpeza entre empresas; a retenção por este papel é evolução futura). Este documento assume essa separação nas colunas "Imutabilidade".
 
-**Criação dos papéis (`infra/postgres/init/02-create-roles.sh`; `Rls::grantToApp` nas migrations):** os papéis são criados pelo script de inicialização do contêiner (`sf_owner` e `sf_app` sem `BYPASSRLS`, `sf_maintenance` com `BYPASSRLS`, nenhum superusuário), `sf_owner` é dono do banco e do schema `public`, e `PUBLIC` perde tudo. Conexões do Laravel: `pgsql` (`sf_app`, runtime e testes), `pgsql_owner` (`sf_owner`, só migrations) e `maintenance` (`sf_maintenance`). Privilégios do `sf_app` nas tabelas de tenancy, identidade, auditoria e filas, mínimos e verificados por teste (`has_table_privilege`), sem `TRUNCATE`, `REFERENCES`, `TRIGGER` nem `DEFAULT PRIVILEGES`:
+**Criação dos papéis (`infra/postgres/init/02-create-roles.sh`; `Rls::grantToApp` nas migrations):** os papéis são criados pelo script de inicialização do contêiner (`sf_owner` e `sf_app` sem `BYPASSRLS`, `sf_maintenance` com `BYPASSRLS`, nenhum superusuário), `sf_owner` é dono do banco e do schema `public`, e `PUBLIC` perde tudo. Conexões do Laravel: `pgsql` (`sf_app`, runtime e testes), `pgsql_owner` (`sf_owner`, só migrations) e `maintenance` (`sf_maintenance`, usada hoje só pelos testes). Privilégios do `sf_app` nas tabelas de tenancy, identidade, auditoria e filas, mínimos e verificados por teste (`has_table_privilege`), sem `TRUNCATE`, `REFERENCES`, `TRIGGER` nem `DEFAULT PRIVILEGES`:
 
 | Tabela | `sf_app` | `sf_maintenance` |
 |---|---|---|
@@ -741,7 +741,7 @@ Cada transição gera 1 linha em `work_order_status_history` e 1 a 3 em `audit_l
 
 ## 7. Dicionário de dados (MVP)
 
-Convenções: `created_at timestamptz(6) N default now()` e `updated_at timestamptz(6) N default now()` existem em toda tabela que não é append-only e não são repetidas abaixo. Toda tabela de tenant tem `id uuid N` (PK), `company_id uuid N` (FK `companies(id)`, `NO ACTION`) e `UNIQUE (company_id, id)`; só as exceções são descritas. `deleted_at` é sempre `timestamptz(6) S`.
+Convenções: `created_at timestamptz(6) N default now()` e `updated_at timestamptz(6) N default now()` existem na maioria das tabelas e não são repetidas abaixo. Exceções: as append-only, `idempotency_keys`, `user_remember_tokens`, `password_reset_tokens` e `work_order_attachments` não têm `updated_at`; `permissions`, `role_permissions`, `technician_specialties` e `work_order_assignments` não têm nenhuma das duas; `company_counters` tem só `updated_at`. Toda tabela de tenant tem `id uuid N` (PK), `company_id uuid N` (FK `companies(id)`, `NO ACTION`) e `UNIQUE (company_id, id)`; só as exceções são descritas. `deleted_at` é sempre `timestamptz(6) S`.
 
 ### 7.1 `companies` (raiz do tenant)
 
@@ -756,6 +756,7 @@ Convenções: `created_at timestamptz(6) N default now()` e `updated_at timestam
 | `timezone` | varchar(64) | N | `'America/Sao_Paulo'` | Nome IANA, validado na aplicação |
 | `logo_storage_key` | varchar(512) | S | | Chave `companies/{company_id}/branding/{uuid}` (`async-cache-files.md` §4.1); só imagens JPEG, PNG ou WebP |
 | `logo_content_type` | varchar(50) | S | | |
+| `logo_etag` | varchar(100) | S | | ETag do objeto do logotipo conferido no envio |
 | `currency_locked_at` | timestamptz(6) | S | | Preenchido, na mesma transação, quando o primeiro `unit_cost` de material é gravado; bloqueia troca de moeda (BR-TEN-13) |
 | `is_demo` | boolean | N | `false` | Seed de demonstração (BR-TEN-15) |
 | `closure_requested_at` | timestamptz(6) | S | | versão futura: início da carência de 30 dias (BR-SEC-12) |
@@ -908,7 +909,7 @@ Convenções: `created_at timestamptz(6) N default now()` e `updated_at timestam
 | `email` | varchar(254) | S | | Minúsculas (BR-CUS-06); não único |
 | `phone` | varchar(20) | S | | Só dígitos com DDI (BR-CUS-06) |
 | `internal_notes` | text | S | | Nunca exposto a Technician ou Customer (BR-CUS-14) |
-| `search_text` | text | N | gerada | `GENERATED ALWAYS AS (lower(name \|\| ' ' \|\| coalesce(trade_name,'') \|\| ' ' \|\| coalesce(email,'') \|\| ' ' \|\| coalesce(phone,''))) STORED`; alvo do índice trigrama |
+| `search_text` | text | S | gerada | `GENERATED ALWAYS AS (lower(name \|\| ' ' \|\| coalesce(trade_name,'') \|\| ' ' \|\| coalesce(email,'') \|\| ' ' \|\| coalesce(phone,''))) STORED`; alvo do índice trigrama |
 | `created_by` | uuid | N | | FK composta `(company_id, created_by)` → `company_user` |
 | `anonymized_at` | timestamptz(6) | S | | Evolução futura (BR-CUS-16) |
 | `deleted_at` | timestamptz(6) | S | | Arquivamento (BR-CUS-12) |
@@ -1042,7 +1043,7 @@ Convenções: `created_at timestamptz(6) N default now()` e `updated_at timestam
 |---|---|---|---|---|
 | `number_seq` | bigint | N | | Valor do contador (5.1); imutável |
 | `number_year` | smallint | N | | Ano no fuso da empresa na criação; imutável |
-| `number` | varchar(32) | N | gerada | `GENERATED ALWAYS AS ('OS-' \|\| number_year::text \|\| '-' \|\| CASE WHEN number_seq > 999999 THEN number_seq::text ELSE lpad(number_seq::text, 6, '0') END) STORED` |
+| `number` | varchar(32) | S | gerada | `GENERATED ALWAYS AS ('OS-' \|\| number_year::text \|\| '-' \|\| CASE WHEN number_seq > 999999 THEN number_seq::text ELSE lpad(number_seq::text, 6, '0') END) STORED` |
 | `customer_id` | uuid | N | | FK composta `(company_id, customer_id)` → `customers` |
 | `address_id` | uuid | N | | FK composta `(company_id, customer_id, address_id)` → `customer_addresses` |
 | `contact_id` | uuid | S | | FK composta `(company_id, customer_id, contact_id)` → `customer_contacts`; padrão = contato principal |
@@ -1052,7 +1053,7 @@ Convenções: `created_at timestamptz(6) N default now()` e `updated_at timestam
 | `status` | varchar(20) | N | `'open'` | `CHECK` com os 8 valores (BR §14) |
 | `status_changed_at` | timestamptz(6) | N | `now()` | Instante da última mudança de status (banner "aguardando desde") |
 | `priority` | varchar(10) | N | `'normal'` | `CHECK IN ('low','normal','high','urgent')` |
-| `priority_weight` | smallint | N | gerada | `GENERATED ALWAYS AS (CASE priority WHEN 'low' THEN 1 WHEN 'normal' THEN 2 WHEN 'high' THEN 3 ELSE 4 END) STORED` (BR-WO-10) |
+| `priority_weight` | smallint | S | gerada | `GENERATED ALWAYS AS (CASE priority WHEN 'low' THEN 1 WHEN 'normal' THEN 2 WHEN 'high' THEN 3 ELSE 4 END) STORED` (BR-WO-10) |
 | `source` | varchar(10) | N | `'staff'` | `CHECK IN ('staff','portal')`; imutável |
 | `description` | text | N | | `CHECK (char_length(description) BETWEEN 10 AND 5000)` (BR-WO-01) |
 | `estimated_duration_minutes` | smallint | N | | `CHECK BETWEEN 5 AND 1440`; copiada do serviço na criação (BR-SVC-05) |
@@ -1202,6 +1203,7 @@ Convenções: `created_at timestamptz(6) N default now()` e `updated_at timestam
 | `content_type` | varchar(100) | N | | `CHECK IN ('image/jpeg','image/png','image/webp','application/pdf')` |
 | `declared_size_bytes` | bigint | N | | `CHECK BETWEEN 1 AND 10485760` |
 | `verified_size_bytes` | bigint | S | | Preenchido pelo job |
+| `verified_etag` | varchar(100) | S | | ETag do objeto lido na verificação; a entrega compara com o storage |
 | `storage_key` | varchar(512) | N | | `companies/{company_id}/work-orders/{work_order_id}/attachments/{id}` |
 | `status` | varchar(10) | N | `'pending'` | `CHECK IN ('pending','available','rejected')` |
 | `confirmed_at` | timestamptz(6) | S | | Diferencia "Enviando" de "Verificando" (5.3) |
@@ -1209,9 +1211,10 @@ Convenções: `created_at timestamptz(6) N default now()` e `updated_at timestam
 | `visibility` | varchar(10) | N | `'internal'` | `CHECK IN ('internal','customer')` (BR-WO-43) |
 | `deleted_at` | timestamptz(6) | S | | Soft delete (BR-WO-43) |
 | `deleted_by` | uuid | S | | FK composta → `company_user` |
+| `object_removed_at` | timestamptz(6) | S | | Preenchido quando o objeto de um anexo removido sai do bucket; até lá a limpeza continua procurando |
 
 - **Único:** `UNIQUE (storage_key)` (global).
-- **CHECKs:** `(status = 'rejected') = (rejection_reason IS NOT NULL)`; `status <> 'available' OR (confirmed_at IS NOT NULL AND verified_size_bytes IS NOT NULL)`.
+- **CHECKs:** `(status = 'rejected') = (rejection_reason IS NOT NULL)`; `status <> 'available' OR (confirmed_at IS NOT NULL AND verified_size_bytes IS NOT NULL AND verified_etag IS NOT NULL)`; `(deleted_at IS NULL) = (deleted_by IS NULL)`.
 - **Índices:** `(company_id, work_order_id) WHERE deleted_at IS NULL`; `(created_at) WHERE status = 'pending' AND confirmed_at IS NULL` (job global de órfãos de 24 h).
 - **Rastreio:** BR-WO-42/43, BR-SEC-03, BR-TEN-08, US-WO-27..30, US-SEC-04, NFR-SEC-08.
 

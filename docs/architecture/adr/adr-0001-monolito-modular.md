@@ -51,7 +51,7 @@ Adotar a **Opção A**: um monólito modular no backend (Laravel, módulos por d
 - Transações de banco cobrem os invariantes críticos (numeração sem lacunas, histórico atômico, idempotência).
 - Um banco com FKs compostas e RLS (ADR-0002) mantém o isolamento verificável.
 - Ambiente local com poucos containers: `proxy`, `web`, `api`, `worker`, `scheduler`, `postgres`, `redis`, storage, `mailpit`.
-- Reversível: como as ações de domínio são classes por caso de uso e os módulos publicam eventos, extrair um módulo é possível sem reescrever o modelo.
+- Reversível: como as ações de domínio são classes por caso de uso e os módulos se falam por Actions e contratos, extrair um módulo é possível sem reescrever o modelo.
 
 **Negativas**
 

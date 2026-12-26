@@ -75,7 +75,7 @@ O PostgreSQL tem três papéis (criados por `infra/postgres/init/02-create-roles
 |---|---|---|---|
 | `sf_owner` | `pgsql_owner` | `make migrate` e a preparação do banco de teste | Dono dos objetos; sujeito ao RLS (`FORCE`). Credencial só no serviço `api-tools` (`make migrate`, `seed`, `test-api`), nunca nos contêineres em execução |
 | `sf_app` | `pgsql` (padrão) | Web, fila e **todos os testes** | Sem `BYPASSRLS`, não é dono, só os `GRANT` mínimos |
-| `sf_maintenance` | `maintenance` | Jobs de manutenção entre empresas, e leitura de contagens nos testes | `BYPASSRLS`; uso restrito por teste de arquitetura. Credencial só no serviço `api-tools` |
+| `sf_maintenance` | `maintenance` | Dono das funções de limpeza entre empresas; a conexão é usada pelos testes para ler contagens | `BYPASSRLS`; uso restrito por teste de arquitetura. Credencial só no serviço `api-tools` |
 
 O superusuário do contêiner (`POSTGRES_USER`) só roda os scripts de `infra/postgres/init`; a aplicação nunca o usa. **Ambiente dos contêineres:** `api`, `queue` e `scheduler` recebem uma lista explícita de variáveis de runtime (`x-api-env` no `docker-compose.yml`), sem `POSTGRES_*`, `SF_*`, `DB_OWNER_*`, `DB_MAINTENANCE_*` e `SEED_USER_PASSWORD`. Uma variável nova do `.env.example` que a API precise em runtime deve ser acrescentada a essa lista. O serviço `api-tools` (perfil `tools`, não sobe com `make up`) acrescenta as credenciais de dono e de manutenção e a senha do seed e serve às migrations, ao seed e aos testes.
 
