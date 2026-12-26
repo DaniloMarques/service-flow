@@ -318,21 +318,16 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    pr["Pull request"] --> fmt["Formatação e lint<br/>PHP e TypeScript"]
-    pr --> sa["Análise estática e tsc"]
-    pr --> sec["Auditoria de dependências<br/>e varredura de segredos"]
-    fmt --> be["Testes backend<br/>PostgreSQL e Redis como serviços"]
-    sa --> be
-    be --> mig["Migrations do zero<br/>(e sobre dump)"]
-    fmt --> fe["Testes frontend e build"]
-    be --> arch["Testes de arquitetura<br/>e de isolamento"]
-    fe --> e2e["E2E essenciais<br/>Compose com a stack"]
-    mig --> e2e
+    pr["Push na main<br/>e pull request"] --> docs["docs<br/>tipografia e links"]
+    pr --> openapi["openapi<br/>contrato e exemplos"]
+    pr --> api["api<br/>Pint, Larastan e Pest<br/>(PostgreSQL, Valkey e storage reais)"]
+    pr --> web["web<br/>ESLint, Prettier, tsc, tokens,<br/>tipos da API, Vitest e build"]
+    pr --> stack["stack<br/>Compose completo, verificações<br/>pelo proxy e E2E essenciais"]
+    manual["Execução manual"] --> full["stack-full<br/>make verify-all"]
 ```
 
-- Todos bloqueiam o merge (branch principal protegida). Meta do pipeline: até 15 min (NFR-DEP-03, alvo).
+- Os jobs rodam em paralelo. Os testes de arquitetura e de isolamento entre empresas fazem parte da suíte Pest do job `api`.
 - No PR rodam os E2E **essenciais**: o job `stack` do `.github/workflows/ci.yml` roda `make test-e2e-essential` (Chromium real: login e sair com o cookie `__Host-` e `Secure` no HTTPS, página protegida sem sessão, sessão expirada por navegação e por chamada de API, em HTTP e HTTPS) mais as provas `verify-auth`, `verify-ssr-guard`, `verify-storage`, `verify-delivery`, `verify-queues` e `check-log-redaction`; o conjunto completo (`make verify-all`, com `test-e2e` e `verify-auth-browser`) fica no job manual `stack-full`.
 - Storage e e-mail: nos testes de feature usar *fakes* (storage e e-mail do framework) e, em poucos testes de integração, o storage S3 compatível local (SeaweedFS) e o Mailpit reais em serviços do CI; o E2E lê o Mailpit para obter os links enviados por e-mail.
-- Cobertura: piso por camada e **100% das regras críticas** com caso feliz e de erro (NFR-MNT-01/02, alvos); teste de ordem aleatória (NFR-MNT-06). Nenhum teste depende de internet.
 - Dados: seeder determinístico com duas empresas (isolamento) e dados fictícios (NFR-PORT-03, NFR-PRIV-05).
 - Não reduzir regras nem desabilitar verificações só para passar o pipeline.
