@@ -108,3 +108,7 @@ Scheduling with conflict detection, teams, SLA, customer portal, quotes, notific
 ## Documentation
 
 In Portuguese: [development guide](docs/development.md), [business rules](docs/product/business-rules.md), [architecture](docs/architecture/) and [API contract](docs/architecture/api/openapi/openapi.yaml).
+
+## License
+
+[MIT](LICENSE)

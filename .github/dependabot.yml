@@ -28,6 +28,13 @@ updates:
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
+    # @types/node follows the Node line in use (24 LTS), and TypeScript stays on 5.x until openapi-typescript and
+    # typescript-eslint accept a newer major (ADR-0018).
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directories: [/infra/php, /infra/node]
@@ -40,6 +47,9 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # PHP publishes each line as a minor (8.5, 8.6), and the line is decided by ADR-0012.
+      - dependency-name: "php"
+        update-types: ["version-update:semver-minor"]
     groups:
       docker-images:
         patterns: ["*"]
